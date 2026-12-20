@@ -72,7 +72,12 @@ function pullAll(ss) {
   readTable_(ss, 'settings').forEach(function (r) {
     data.settings[r.key] = NUMERIC_SETTING_KEYS.indexOf(r.key) >= 0 ? Number(r.value) : r.value;
   });
-  readTable_(ss, 'overrides').forEach(function (r) { data.overrides[r.key] = Number(r.value); });
+  readTable_(ss, 'overrides').forEach(function (r) {
+    // a cleared override is stored as an empty value: omit it so it is not read back as 0
+    if (r.value === undefined || r.value === '' || r.value === null) return;
+    var n = Number(r.value);
+    if (!isNaN(n)) data.overrides[r.key] = n;
+  });
   LIST_TABLES.forEach(function (t) { data[t] = readTable_(ss, t); });
   return data;
 }

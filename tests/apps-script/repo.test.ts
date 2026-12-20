@@ -201,6 +201,14 @@ describe('apps script backend', () => {
     expect(data.overrides).toEqual({ 'W:2026-12-27': 120000 });
   });
 
+  it('a cleared override (null value) is omitted from pull, not read as 0', () => {
+    const b = loadBackend();
+    b.run('setup()');
+    b.call({ token: FAKE_TOKEN, action: 'upsert', table: 'overrides', rows: [{ key: 'W:2026-12-27', value: 120000 }, { key: 'M:2027-01', value: 5 }] });
+    b.call({ token: FAKE_TOKEN, action: 'upsert', table: 'overrides', rows: [{ key: 'W:2026-12-27', value: null }] });
+    expect(b.call({ token: FAKE_TOKEN, action: 'pull' }).data.overrides).toEqual({ 'M:2027-01': 5 });
+  });
+
   it('reads sheet-converted dates and text numbers back to app shapes', () => {
     const b = loadBackend();
     b.run('setup()');

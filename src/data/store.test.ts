@@ -16,10 +16,13 @@ function installFetch() {
     calls.push({ action: b.action, table: b.table, rows: b.rows });
     if (failWhen(b)) throw new TypeError('network');
     if (b.action === 'upsert') {
-      server[b.table] = [...(server[b.table] ?? []).filter((r) => !b.rows.some((n: any) => n.id === r.id)), ...b.rows];
+      const kf = b.table === 'settings' || b.table === 'overrides' ? 'key' : 'id';
+      server[b.table] = [...(server[b.table] ?? []).filter((r) => !b.rows.some((n: any) => n[kf] === r[kf])), ...b.rows];
       return new Response(JSON.stringify({ ok: true, count: b.rows.length }));
     }
-    return new Response(JSON.stringify({ ok: true, data: { settings: {}, overrides: {}, wallets: [], categories: [], txs: [], friends: [], bills: [], pending: [], ...server } }));
+    // like the real backend: keyed tables become objects; empty override values are omitted
+    const obj = (t: string, keep = (_v: any) => true) => Object.fromEntries((server[t] ?? []).filter((r) => keep(r.value)).map((r) => [r.key, r.value]));
+    return new Response(JSON.stringify({ ok: true, data: { wallets: [], categories: [], txs: [], friends: [], bills: [], pending: [], ...server, settings: obj('settings'), overrides: obj('overrides', (v) => v != null && v !== '') } }));
   }));
 }
 
@@ -57,7 +60,7 @@ describe('store', () => {
     expect(S.state.value!.friends).toHaveLength(1);
     failWhen = () => false;
     await S.sync();
-    const ups = calls.filter((c) => c.action === 'upsert');
+    const ups = calls.filter((c) => c.action === 'upsert' && c.table === 'friends');
     expect(ups.map((c) => c.rows![0].id)).toEqual(['f1', 'f1']);
     expect(S.outboxCount.value).toBe(0);
   });
@@ -95,7 +98,7 @@ describe('store', () => {
     await S.save('friends', friend('f-new'));
     failWhen = (c) => c.action === 'upsert' && c.table === 'friends';
     await S.sync();
-    expect(S.outboxCount.value).toBe(1);
+    expect(S.outboxCount.value).toBe(1); // friends only: startDate was sent after the pull
     expect(S.state.value!.friends.map((f) => f.id)).toContain('f-new');
     expect(S.state.value!.txs.map((t) => t.id)).toContain('tx1');
   });
@@ -104,7 +107,7 @@ describe('store', () => {
     await S.save('friends', friend('f1'));
     await Promise.all([S.sync(), S.sync(), S.sync()]);
     expect(calls.filter((c) => c.action === 'pull')).toHaveLength(1);
-    expect(calls.filter((c) => c.action === 'upsert')).toHaveLength(1);
+    expect(calls.filter((c) => c.action === 'upsert' && c.table === 'friends')).toHaveLength(1);
   });
 
   it('settings and overrides are saved and queued', async () => {
@@ -115,6 +118,34 @@ describe('store', () => {
     await S.saveOverride('W:2026-12-27', null);
     expect(S.state.value!.overrides['W:2026-12-27']).toBeUndefined();
     expect(S.outboxCount.value).toBe(2);
+  });
+
+  it('a cleared override stays cleared across sync and pull', async () => {
+    await S.saveOverride('W:2026-12-27', 5000);
+    await S.sync();
+    expect(S.state.value!.overrides['W:2026-12-27']).toBe(5000);
+    await S.saveOverride('W:2026-12-27', null);
+    await S.sync();
+    expect('W:2026-12-27' in S.state.value!.overrides).toBe(false);
+    await S.loadLocal();
+    expect('W:2026-12-27' in S.state.value!.overrides).toBe(false);
+  });
+
+  it('startDate is persisted once and kept on later days', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      vi.setSystemTime(new Date('2026-12-21T05:00:00Z'));
+      vi.resetModules(); (globalThis as any).indexedDB = new IDBFactory();
+      let T = await import('./store'); await T.loadLocal();
+      expect(T.state.value!.settings.startDate).toBe('2026-12-21');
+      vi.setSystemTime(new Date('2026-12-22T05:00:00Z'));
+      vi.resetModules();
+      T = await import('./store'); await T.loadLocal();
+      expect(T.state.value!.settings.startDate).toBe('2026-12-21');
+      await T.sync(); // server has none: local value is kept and sent
+      expect(T.state.value!.settings.startDate).toBe('2026-12-21');
+      expect(server.settings.find((r) => r.key === 'startDate').value).toBe('2026-12-21');
+    } finally { vi.useRealTimers(); }
   });
 
   it('callApi without config throws and sends no request', async () => {

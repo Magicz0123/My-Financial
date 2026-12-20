@@ -48,6 +48,12 @@ async function refreshOutboxCount() {
 
 export async function loadLocal(): Promise<void> {
   await loadStateOnly();
+  const d = await db();
+  // เก็บครั้งเดียว ไม่ให้เปลี่ยนทุกวัน; เขียนลง IDB อย่างเดียว (ไม่เข้า outbox) เพื่อไม่ทับค่าบนเซิร์ฟเวอร์ก่อน pull ครั้งแรก
+  if (!(await d.get('settings', 'startDate'))) {
+    await d.put('settings', { key: 'startDate', value: bkkDate(new Date()) });
+    await loadStateOnly();
+  }
   await refreshOutboxCount();
   await runDueTransfers();
 }
@@ -123,37 +129,48 @@ async function doSync() {
   let failure: string | null = null;
   const fail = (e: unknown) => { failure ??= e instanceof Error ? e.message : 'network'; };
   const d = await db();
-  const entries: OutboxEntry[] = await d.getAll('outbox');
-  const byTable = new Map<OutTable, OutboxEntry[]>();
-  for (const e of entries) byTable.set(e.table, [...(byTable.get(e.table) ?? []), e]);
-  for (const [table, list] of byTable) {
-    try {
-      await callApi('upsert', { table, rows: list.map((e) => e.row) });
-      const tx = d.transaction('outbox', 'readwrite');
-      for (const e of list) {
-        const cur: OutboxEntry | undefined = await tx.store.get(e.k);
-        if (cur && cur.seq === e.seq) await tx.store.delete(e.k); // แถวที่ถูกแก้ระหว่างส่งยังคงค้าง
-      }
-      await tx.done;
-    } catch (e) { fail(e); }
-  }
+  const sendOutbox = async () => {
+    const entries: OutboxEntry[] = await d.getAll('outbox');
+    const byTable = new Map<OutTable, OutboxEntry[]>();
+    for (const e of entries) byTable.set(e.table, [...(byTable.get(e.table) ?? []), e]);
+    for (const [table, list] of byTable) {
+      try {
+        await callApi('upsert', { table, rows: list.map((e) => e.row) });
+        const tx = d.transaction('outbox', 'readwrite');
+        for (const e of list) {
+          const cur: OutboxEntry | undefined = await tx.store.get(e.k);
+          if (cur && cur.seq === e.seq) await tx.store.delete(e.k); // แถวที่ถูกแก้ระหว่างส่งยังคงค้าง
+        }
+        await tx.done;
+      } catch (e) { fail(e); }
+    }
+  };
+  await sendOutbox();
   try {
     const { data } = await callApi('pull');
-    await applyPull(data);
+    if (await applyPull(data)) await sendOutbox(); // startDate ที่เพิ่งเข้าคิวหลัง pull
   } catch (e) { fail(e); }
   await refreshOutboxCount();
   syncError.value = failure;
   await runDueTransfers();
 }
 
-async function applyPull(data: any) {
+async function applyPull(data: any): Promise<boolean> {
+  let queuedStart = false;
   const d = await db();
   const tx = d.transaction([...TABLES, ...KV, 'outbox'], 'readwrite');
   for (const t of TABLES) { await tx.objectStore(t).clear(); for (const r of data[t] ?? []) await tx.objectStore(t).put(r); }
+  const localStart = await tx.objectStore('settings').get('startDate');
   await tx.objectStore('settings').clear();
+  if (localStart && data.settings?.startDate === undefined) {
+    // เซิร์ฟเวอร์ยังไม่มี startDate: คงค่าในเครื่องไว้และส่งขึ้นไปในรอบถัดไป
+    await tx.objectStore('settings').put(localStart);
+    queuedStart = true;
+    await tx.objectStore('outbox').put({ k: 'settings:startDate', table: 'settings', row: localStart, seq: nextSeq() } satisfies OutboxEntry);
+  }
   for (const [key, value] of Object.entries(data.settings ?? {})) await tx.objectStore('settings').put({ key, value });
   await tx.objectStore('overrides').clear();
-  for (const [key, value] of Object.entries(data.overrides ?? {})) await tx.objectStore('overrides').put({ key, value });
+  for (const [key, value] of Object.entries(data.overrides ?? {})) if (typeof value === 'number' && Number.isFinite(value)) await tx.objectStore('overrides').put({ key, value });
   // ทับด้วยแถวที่ยังไม่ได้ส่ง เพื่อไม่ให้การแก้ไขในเครื่องหายไป
   const pendingRows: OutboxEntry[] = await tx.objectStore('outbox').getAll();
   for (const e of pendingRows) {
@@ -162,6 +179,7 @@ async function applyPull(data: any) {
   }
   await tx.done;
   await loadStateOnly();
+  return queuedStart;
 }
 
 async function loadStateOnly() {
