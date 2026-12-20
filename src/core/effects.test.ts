@@ -20,7 +20,7 @@ describe('effectOf', () => {
   });
   it('friend_paid does not touch wallets', () => {
     const e = effectOf(tx({ kind: 'friend_paid', amount: 8000, friendId: 'a' }), m);
-    expect(e.wallet).toEqual({}); expect(e.variable).toBe(8000); expect(e.friend).toEqual({ a: -8000 });
+    expect(e.wallet).toEqual({}); expect(e.variable).toBe(8000); expect(e.dashExpense).toBe(8000); expect(e.friend).toEqual({ a: -8000 });
   });
   it('bill', () => {
     const e = effectOf(tx({ kind: 'bill', amount: 90000, walletId: 'k' }), m);

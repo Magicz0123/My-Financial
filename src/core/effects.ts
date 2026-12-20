@@ -27,7 +27,7 @@ export function effectOf(tx: Tx, txById: Map<string, Tx>): Effect {
       break;
     }
     case 'friend_paid':
-      e.variable = a; addTo(e.friend, tx.friendId, -a);
+      e.variable = a; e.dashExpense = a; addTo(e.friend, tx.friendId, -a);
       break;
     case 'bill':
       addTo(e.wallet, tx.walletId, -a); e.billPaid = a; e.dashExpense = a;
