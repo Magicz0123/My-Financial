@@ -74,9 +74,20 @@ describe('friendsByUsage', () => {
     const s = st([
       tx({ kind: 'expense', amount: 100, walletId: 'k', splits: [{ friendId: 'b', amount: 50 }] }),
       tx({ kind: 'expense', amount: 100, walletId: 'k', splits: [{ friendId: 'b', amount: 50 }, { friendId: 'a', amount: 50 }] }),
-      tx({ kind: 'friend_paid', amount: 100, friendId: 'b' }),
       tx({ kind: 'expense', amount: 100, walletId: 'k', deleted: true, splits: [{ friendId: 'a', amount: 50 }] }),
     ], [fr('a'), fr('b'), fr('c')]);
     expect(friendsByUsage(s).map((f) => f.id)).toEqual(['b', 'a', 'c']);
+  });
+  it('settle and friend_paid txs do not affect the order', () => {
+    const s = st([
+      tx({ kind: 'expense', amount: 100, walletId: 'k', splits: [{ friendId: 'a', amount: 50 }] }),
+      tx({ kind: 'friend_paid', amount: 100, friendId: 'b' }), tx({ kind: 'friend_paid', amount: 100, friendId: 'b' }),
+      tx({ kind: 'settle_in', amount: 100, walletId: 'k', friendId: 'b' }), tx({ kind: 'settle_out', amount: 100, walletId: 'k', friendId: 'b' }),
+    ], [fr('b'), fr('a')]);
+    expect(friendsByUsage(s).map((f) => f.id)).toEqual(['a', 'b']);
+  });
+  it('ties keep original order and deleted friends are hidden', () => {
+    const s = st([], [fr('x'), { ...fr('y'), deleted: true }, fr('z')]);
+    expect(friendsByUsage(s).map((f) => f.id)).toEqual(['x', 'z']);
   });
 });

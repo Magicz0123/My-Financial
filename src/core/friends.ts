@@ -44,12 +44,12 @@ export function equalSplit(total: Satang, friendIds: string[]): Split[] {
   return friendIds.map((friendId) => ({ friendId, amount: each }));
 }
 
-const involves = (t: Tx, fid: string) => t.friendId === fid || (t.splits ?? []).some((s) => s.friendId === fid);
+const splitWith = (t: Tx, fid: string) => t.kind === 'expense' && (t.splits ?? []).some((s) => s.friendId === fid);
 
-/** ตัวเลือกเพื่อน: คนที่หารด้วยบ่อยสุดขึ้นก่อน (นับจากจำนวนรายการ), เท่ากันคงลำดับเดิม */
+/** ตัวเลือกเพื่อน: คนที่หารด้วยบ่อยสุดขึ้นก่อน (นับจำนวนครั้งที่เคยหาร: รายการ expense ที่มี splits ของเพื่อนคนนั้น), เท่ากันคงลำดับเดิม */
 export function friendsByUsage(state: AppState): Friend[] {
   const live = state.txs.filter((t) => !t.deleted);
-  const count = (f: Friend) => live.filter((t) => involves(t, f.id)).length;
+  const count = (f: Friend) => live.filter((t) => splitWith(t, f.id)).length;
   return state.friends.filter((f) => !f.deleted)
     .map((f, i) => ({ f, i, c: count(f) }))
     .sort((a, b) => b.c - a.c || a.i - b.i)
