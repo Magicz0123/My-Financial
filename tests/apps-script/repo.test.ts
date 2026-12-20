@@ -9,13 +9,18 @@ const FAKE_TOKEN = 'test-token-not-real';
 
 type Grid = unknown[][];
 
-function makeSheet(name: string) {
+function makeSheet(name: string, initialRows = 1000) {
   const grid: Grid = [];
+  const dims = { maxRows: initialRows };
   const sheet = {
     name,
     grid,
     getName: () => name,
-    getMaxRows: () => 1000,
+    dims,
+    getMaxRows: () => dims.maxRows,
+    insertRowsAfter(_after: number, n: number) {
+      dims.maxRows += n;
+    },
     getDataRange() {
       return {
         getValues: () => (grid.length ? grid.map((r) => r.slice()) : [['']]),
@@ -28,6 +33,7 @@ function makeSheet(name: string) {
             Array.from({ length: nc }, (_, j) => (grid[r - 1 + i] ?? [])[c - 1 + j] ?? ''),
           ),
         setValues(vals: unknown[][]) {
+          if (r - 1 + vals.length > dims.maxRows) throw new Error('Range exceeds grid limits');
           vals.forEach((row, i) => {
             const target = (grid[r - 1 + i] = grid[r - 1 + i] ?? []);
             row.forEach((v, j) => (target[c - 1 + j] = v));
@@ -40,7 +46,8 @@ function makeSheet(name: string) {
   return sheet;
 }
 
-function loadBackend(opts: { token?: string | null; lockOk?: boolean } = {}) {
+function loadBackend(opts: { token?: string | null; lockOk?: boolean; rows?: number } = {}) {
+  const events: string[] = [];
   const sheets: Record<string, ReturnType<typeof makeSheet>> = {};
   const props: Record<string, string> = {};
   if (opts.token !== null) props.TOKEN = opts.token ?? FAKE_TOKEN;
@@ -50,10 +57,10 @@ function loadBackend(opts: { token?: string | null; lockOk?: boolean } = {}) {
   let uuid = 0;
   const ss = {
     getSheetByName: (n: string) => sheets[n] ?? null,
-    insertSheet: (n: string) => (sheets[n] = makeSheet(n)),
+    insertSheet: (n: string) => (sheets[n] = makeSheet(n, opts.rows)),
   };
   const sandbox: Record<string, unknown> = {
-    SpreadsheetApp: { getActiveSpreadsheet: () => ss },
+    SpreadsheetApp: { getActiveSpreadsheet: () => ss, flush: () => void events.push('flush') },
     PropertiesService: {
       getScriptProperties: () => ({
         getProperty: (k: string) => props[k] ?? null,
@@ -72,7 +79,7 @@ function loadBackend(opts: { token?: string | null; lockOk?: boolean } = {}) {
     LockService: {
       getScriptLock: () => ({
         tryLock: () => state.lockOk,
-        releaseLock: () => void lockReleased++,
+        releaseLock: () => void (lockReleased++, events.push('release')),
       }),
     },
     Utilities: {
@@ -94,7 +101,7 @@ function loadBackend(opts: { token?: string | null; lockOk?: boolean } = {}) {
     return JSON.parse(out.getContent());
   };
   const snapshot = () => JSON.stringify(Object.values(sheets).map((s) => [s.name, s.grid]));
-  return { state, sheets, props, logs, run, call, snapshot, getReleased: () => lockReleased };
+  return { events, state, sheets, props, logs, run, call, snapshot, getReleased: () => lockReleased };
 }
 
 const tx = (id: string, extra: Record<string, unknown> = {}) => ({
@@ -138,6 +145,23 @@ describe('apps script backend', () => {
     expect(t1.amount).toBe(250);
     expect(t1.note).toBeUndefined();
     expect(b.getReleased()).toBe(3); // setup + 2 upserts: lock always released
+  });
+
+  it('flushes writes before releasing the lock', () => {
+    const b = loadBackend();
+    b.run('setup()');
+    b.events.length = 0;
+    b.call({ token: FAKE_TOKEN, action: 'upsert', table: 'txs', rows: [tx('t1')] });
+    expect(b.events).toEqual(['flush', 'release']);
+  });
+
+  it('grows the sheet when upserting more rows than the grid holds', () => {
+    const b = loadBackend({ rows: 5 });
+    b.run('setup()');
+    const rows = Array.from({ length: 12 }, (_, i) => tx(`t${i}`));
+    expect(b.call({ token: FAKE_TOKEN, action: 'upsert', table: 'txs', rows })).toEqual({ ok: true, count: 12 });
+    expect(b.sheets.txs.dims.maxRows).toBeGreaterThanOrEqual(13);
+    expect(b.call({ token: FAKE_TOKEN, action: 'pull' }).data.txs).toHaveLength(12);
   });
 
   it('dedupes the same id repeated inside one batch (last wins)', () => {

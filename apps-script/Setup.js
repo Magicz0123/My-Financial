@@ -57,6 +57,7 @@ function setup() {
   try {
     seedMissing_(ss, 'categories', seedCategories_());
     seedMissing_(ss, 'wallets', seedWallets_());
+    SpreadsheetApp.flush();
   } finally {
     lock.releaseLock();
   }

@@ -104,6 +104,14 @@ function upsertRows(ss, table, rows) {
     if (index.hasOwnProperty(key)) data[index[key]] = cells;
     else { index[key] = data.length; data.push(cells); }
   });
-  if (data.length) sheet.getRange(2, 1, data.length, fields.length).setValues(data);
+  if (data.length) {
+    var max = sheet.getMaxRows();
+    var needed = data.length + 1 - max;
+    if (needed > 0) {
+      sheet.insertRowsAfter(max, needed);
+      sheet.getRange(max + 1, 1, needed, fields.length).setNumberFormat('@');
+    }
+    sheet.getRange(2, 1, data.length, fields.length).setValues(data);
+  }
   return rows.length;
 }

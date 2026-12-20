@@ -26,7 +26,9 @@ function handle_(req) {
     var lock = LockService.getScriptLock();
     if (!lock.tryLock(LOCK_WAIT_MS)) return { ok: false, error: 'busy' };
     try {
-      return { ok: true, count: upsertRows(ss, req.table, req.rows) };
+      var count = upsertRows(ss, req.table, req.rows);
+      SpreadsheetApp.flush(); // commit before the lock is released
+      return { ok: true, count: count };
     } finally {
       lock.releaseLock();
     }
