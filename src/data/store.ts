@@ -1,0 +1,184 @@
+import { signal } from '@preact/signals';
+import { openDB, type IDBPDatabase } from 'idb';
+import type { AppState, Satang, Settings, Tx } from '../core/types';
+import { dueLeftoverTransfers } from '../core/cycles';
+import { pendingForIncome } from '../core/savings';
+import { bkkDate } from '../core/time';
+import { callApi } from './api';
+
+type Table = keyof Omit<AppState, 'settings' | 'overrides'>;
+const TABLES: Table[] = ['wallets', 'categories', 'txs', 'friends', 'bills', 'pending'];
+const KV = ['settings', 'overrides'] as const;
+type OutTable = Table | (typeof KV)[number];
+interface OutboxEntry { k: string; table: OutTable; row: any; seq: number }
+
+export const state = signal<AppState | null>(null);
+export const outboxCount = signal(0);
+export const online = signal(typeof navigator === 'undefined' ? true : navigator.onLine !== false);
+/** ข้อผิดพลาดของการ sync ครั้งล่าสุด (null = ปกติ) เช่น 'unauthorized' | 'busy' | 'network' */
+export const syncError = signal<string | null>(null);
+
+export const newId = (): string => crypto.randomUUID();
+
+const DEFAULT_SETTINGS: Settings = {
+  startDate: '', weeklyCeiling: 0, expectedSalary: 0, savingsWalletId: 'w-savings', extraWalletId: 'w-extra',
+};
+
+let dbp: Promise<IDBPDatabase> | null = null;
+function db(): Promise<IDBPDatabase> {
+  return (dbp ??= openDB('fin', 1, {
+    upgrade(d) {
+      for (const t of TABLES) d.createObjectStore(t, { keyPath: 'id' });
+      for (const t of KV) d.createObjectStore(t, { keyPath: 'key' });
+      d.createObjectStore('outbox', { keyPath: 'k' });
+    },
+  }));
+}
+
+let seq = 0;
+const nextSeq = () => (seq = Math.max(seq + 1, Date.now()));
+
+function emptyState(): AppState {
+  return { settings: { ...DEFAULT_SETTINGS, startDate: bkkDate(new Date()) }, overrides: {}, wallets: [], categories: [], txs: [], friends: [], bills: [], pending: [] };
+}
+
+async function refreshOutboxCount() {
+  outboxCount.value = await (await db()).count('outbox');
+}
+
+export async function loadLocal(): Promise<void> {
+  await loadStateOnly();
+  await refreshOutboxCount();
+  await runDueTransfers();
+}
+
+function applyToState(table: OutTable, row: any) {
+  const s = state.value ?? emptyState();
+  if (table === 'settings') state.value = { ...s, settings: { ...s.settings, [row.key]: row.value } };
+  else if (table === 'overrides') {
+    const o = { ...s.overrides };
+    if (row.value == null) delete o[row.key]; else o[row.key] = row.value;
+    state.value = { ...s, overrides: o };
+  } else {
+    const list = s[table] as { id: string }[];
+    const i = list.findIndex((x) => x.id === row.id);
+    const next = i >= 0 ? list.map((x, j) => (j === i ? row : x)) : [...list, row];
+    state.value = { ...s, [table]: next };
+  }
+}
+
+async function enqueue(table: OutTable, row: any, key: string) {
+  const d = await db();
+  const tx = d.transaction([table, 'outbox'], 'readwrite');
+  if (table === 'overrides' && row.value == null) tx.objectStore(table).delete(row.key);
+  else tx.objectStore(table).put(row);
+  tx.objectStore('outbox').put({ k: `${table}:${key}`, table, row, seq: nextSeq() } satisfies OutboxEntry);
+  await tx.done;
+  applyToState(table, row);
+  await refreshOutboxCount();
+}
+
+export async function save<T extends { id: string }>(table: Table, row: T): Promise<void> {
+  await enqueue(table, row, row.id);
+}
+export async function saveSetting(key: string, value: unknown): Promise<void> {
+  await enqueue('settings', { key, value }, key);
+}
+export async function saveOverride(key: string, value: Satang | null): Promise<void> {
+  await enqueue('overrides', { key, value }, key);
+}
+
+export async function saveTx(tx: Tx): Promise<void> {
+  const s = state.value ?? emptyState();
+  const prev = s.txs.find((t) => t.id === tx.id);
+  await save('txs', tx);
+  if (tx.kind !== 'income') return;
+  const mine = s.pending.filter((p) => p.key.endsWith(`:${tx.id}`) && (p.reason === 'savings15' || p.reason === 'extra_rest'));
+  if (tx.deleted) {
+    for (const p of mine) if (p.status === 'pending') await save('pending', { ...p, status: 'cancelled' as const });
+    return;
+  }
+  if (prev && !prev.deleted && prev.amount === tx.amount && prev.incomeKind === tx.incomeKind && mine.length) return;
+  const wanted = pendingForIncome(tx, s.settings, newId);
+  for (const w of wanted) {
+    const cur = mine.find((p) => p.key === w.key);
+    if (!cur) await save('pending', w);
+    else if (cur.status === 'pending' && (cur.amount !== w.amount || cur.toWalletId !== w.toWalletId))
+      await save('pending', { ...cur, amount: w.amount, toWalletId: w.toWalletId });
+  }
+  for (const p of mine) if (p.status === 'pending' && !wanted.some((w) => w.key === p.key)) await save('pending', { ...p, status: 'cancelled' as const });
+}
+
+async function runDueTransfers() {
+  if (!state.value) return;
+  for (const p of dueLeftoverTransfers(state.value, new Date(), newId)) await save('pending', p);
+}
+
+let running: Promise<void> | null = null;
+export function sync(): Promise<void> {
+  return (running ??= doSync().finally(() => { running = null; }));
+}
+
+async function doSync() {
+  let failure: string | null = null;
+  const fail = (e: unknown) => { failure ??= e instanceof Error ? e.message : 'network'; };
+  const d = await db();
+  const entries: OutboxEntry[] = await d.getAll('outbox');
+  const byTable = new Map<OutTable, OutboxEntry[]>();
+  for (const e of entries) byTable.set(e.table, [...(byTable.get(e.table) ?? []), e]);
+  for (const [table, list] of byTable) {
+    try {
+      await callApi('upsert', { table, rows: list.map((e) => e.row) });
+      const tx = d.transaction('outbox', 'readwrite');
+      for (const e of list) {
+        const cur: OutboxEntry | undefined = await tx.store.get(e.k);
+        if (cur && cur.seq === e.seq) await tx.store.delete(e.k); // แถวที่ถูกแก้ระหว่างส่งยังคงค้าง
+      }
+      await tx.done;
+    } catch (e) { fail(e); }
+  }
+  try {
+    const { data } = await callApi('pull');
+    await applyPull(data);
+  } catch (e) { fail(e); }
+  await refreshOutboxCount();
+  syncError.value = failure;
+  await runDueTransfers();
+}
+
+async function applyPull(data: any) {
+  const d = await db();
+  const tx = d.transaction([...TABLES, ...KV, 'outbox'], 'readwrite');
+  for (const t of TABLES) { await tx.objectStore(t).clear(); for (const r of data[t] ?? []) await tx.objectStore(t).put(r); }
+  await tx.objectStore('settings').clear();
+  for (const [key, value] of Object.entries(data.settings ?? {})) await tx.objectStore('settings').put({ key, value });
+  await tx.objectStore('overrides').clear();
+  for (const [key, value] of Object.entries(data.overrides ?? {})) await tx.objectStore('overrides').put({ key, value });
+  // ทับด้วยแถวที่ยังไม่ได้ส่ง เพื่อไม่ให้การแก้ไขในเครื่องหายไป
+  const pendingRows: OutboxEntry[] = await tx.objectStore('outbox').getAll();
+  for (const e of pendingRows) {
+    if (e.table === 'overrides' && e.row.value == null) await tx.objectStore('overrides').delete(e.row.key);
+    else await tx.objectStore(e.table).put(e.row);
+  }
+  await tx.done;
+  await loadStateOnly();
+}
+
+async function loadStateOnly() {
+  const d = await db();
+  const s = emptyState();
+  for (const t of TABLES) (s as any)[t] = await d.getAll(t);
+  for (const r of await d.getAll('settings')) (s.settings as any)[r.key] = r.value;
+  for (const r of await d.getAll('overrides')) s.overrides[r.key] = r.value;
+  state.value = s;
+}
+
+/** sync อัตโนมัติ: เมื่อกลับมาออนไลน์ และทุก 60 วินาที; คืนฟังก์ชันหยุด */
+export function startAutoSync(): () => void {
+  const setOn = () => { online.value = true; void sync(); };
+  const setOff = () => { online.value = false; };
+  window.addEventListener('online', setOn);
+  window.addEventListener('offline', setOff);
+  const timer = setInterval(() => { if (online.value) void sync(); }, 60_000);
+  return () => { window.removeEventListener('online', setOn); window.removeEventListener('offline', setOff); clearInterval(timer); };
+}
