@@ -182,6 +182,59 @@ describe('store', () => {
     } finally { vi.useRealTimers(); }
   });
 
+  describe('leftover transfers', () => {
+    const serverSettings = () => [
+      { key: 'startDate', value: '2026-12-21' }, { key: 'weeklyCeiling', value: 210000 },
+      { key: 'expectedSalary', value: 0 }, { key: 'savingsWalletId', value: 'w-savings' }, { key: 'extraWalletId', value: 'w-extra' },
+    ];
+    const leftovers = (rows: any[] | undefined) => (rows ?? []).filter((r) => r.key === 'leftover_week:2026-12-20');
+    async function device(): Promise<Store> {
+      (globalThis as any).indexedDB = new IDBFactory();
+      vi.resetModules();
+      const T: Store = await import('./store');
+      await T.loadLocal();
+      return T;
+    }
+
+    it('are not created on load or after a failed pull, only after a successful pull', async () => {
+      vi.useFakeTimers({ toFake: ['Date'] });
+      try {
+        vi.setSystemTime(new Date('2026-12-28T05:00:00Z')); // Monday after the first week ended
+        server.settings = serverSettings();
+        const T = await device();
+        await T.sync(); // learns settings from the server
+        server.pending = []; // pretend nothing was created yet on the server side
+        const raw: any = await (await import('idb')).openDB('fin');
+        await raw.clear('pending'); await raw.clear('outbox'); raw.close();
+        vi.resetModules();
+        const U: Store = await import('./store');
+        await U.loadLocal(); // stale local data, before any pull
+        expect(U.state.value!.pending).toEqual([]);
+        failWhen = (c) => c.action === 'pull';
+        await U.sync();
+        expect(U.state.value!.pending).toEqual([]);
+        failWhen = () => false;
+        await U.sync();
+        expect(leftovers(U.state.value!.pending).map((p) => p.id)).toEqual(['lo-leftover_week:2026-12-20']);
+      } finally { vi.useRealTimers(); }
+    });
+
+    it('two devices computing the same leftover end with one row on the server', async () => {
+      vi.useFakeTimers({ toFake: ['Date'] });
+      try {
+        vi.setSystemTime(new Date('2026-12-28T05:00:00Z'));
+        server.settings = serverSettings();
+        const A = await device();
+        const B = await device();
+        await A.sync(); // A creates its leftover (not yet visible to B)
+        await B.sync(); // B pulled before A's row arrived: computes the same leftover
+        await A.sync(); await B.sync();
+        expect(leftovers(server.pending)).toHaveLength(1);
+        expect(leftovers(server.pending)[0]).toMatchObject({ id: 'lo-leftover_week:2026-12-20', amount: 153000, status: 'pending' });
+      } finally { vi.useRealTimers(); }
+    });
+  });
+
   it('callApi without config throws and sends no request', async () => {
     localStorage.clear();
     await expect(S.sync()).resolves.toBeUndefined();

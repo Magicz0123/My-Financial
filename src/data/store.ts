@@ -55,7 +55,7 @@ export async function loadLocal(): Promise<void> {
     await loadStateOnly();
   }
   await refreshOutboxCount();
-  await runDueTransfers();
+  // ไม่สร้าง "รอโอน" ยอดเหลือตอนโหลด: ข้อมูลในเครื่องอาจเก่า (อีกเครื่องอาจสร้าง/โอนไปแล้ว) — ทำหลัง pull สำเร็จเท่านั้น
 }
 
 function applyToState(table: OutTable, row: any) {
@@ -115,9 +115,12 @@ export async function saveTx(tx: Tx): Promise<void> {
   for (const p of mine) if (p.status === 'pending' && !wanted.some((w) => w.key === p.key)) await save('pending', { ...p, status: 'cancelled' as const });
 }
 
-async function runDueTransfers() {
-  if (!state.value) return;
-  for (const p of dueLeftoverTransfers(state.value, new Date(), newId)) await save('pending', p);
+/** สร้าง "รอโอน" ยอดเหลือของรอบที่จบแล้ว; เรียกหลัง pull สำเร็จเท่านั้น คืนจำนวนแถวที่สร้าง */
+async function runDueTransfers(): Promise<number> {
+  if (!state.value) return 0;
+  const due = dueLeftoverTransfers(state.value, new Date());
+  for (const p of due) await save('pending', p);
+  return due.length;
 }
 
 let running: Promise<void> | null = null;
@@ -148,11 +151,13 @@ async function doSync() {
   await sendOutbox();
   try {
     const { data } = await callApi('pull');
-    if (await applyPull(data)) await sendOutbox(); // startDate ที่เพิ่งเข้าคิวหลัง pull
+    const queuedStart = await applyPull(data);
+    // ยอดเหลือคำนวณจากข้อมูลล่าสุดของเซิร์ฟเวอร์; id คงที่ (lo-<key>) จึงไม่ซ้ำแม้สองเครื่องสร้างพร้อมกัน
+    const created = await runDueTransfers();
+    if (queuedStart || created > 0) await sendOutbox(); // startDate ที่เพิ่งเข้าคิว / ยอดเหลือที่เพิ่งสร้าง
   } catch (e) { fail(e); }
   await refreshOutboxCount();
   syncError.value = failure;
-  await runDueTransfers();
 }
 
 async function applyPull(data: any): Promise<boolean> {
