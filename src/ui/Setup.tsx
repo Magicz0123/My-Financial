@@ -3,6 +3,7 @@ import { useState } from 'preact/hooks';
 import { formatBaht, parseBaht } from '../core/money';
 import { bkkDate } from '../core/time';
 import type { Wallet, WalletRole, WalletType } from '../core/types';
+import { callApi } from '../data/api';
 import { newId, save, saveSetting, sync } from '../data/store';
 import { strings, t } from './strings';
 
@@ -44,25 +45,43 @@ export function Setup() {
     for (const r of rows) {
       const opening = r.opening.trim() === '' ? 0 : parseBaht(r.opening, { allowZero: true });
       if (opening === null) return fail(t('errOpening'));
-      wallets.push({ id: newId(), name: r.name.trim(), type: r.type, role: r.role, openingBalance: opening });
+      wallets.push({ id: r.key, name: r.name.trim(), type: r.type, role: r.role, openingBalance: opening }); // id คงที่ตลอดอายุหน้านี้ ลองซ้ำได้ไม่ซ้ำซ้อน
     }
     if (!wallets.some((w) => w.role === 'normal')) return fail(t('errNoNormal'));
+    const sav = wallets.filter((w) => w.role === 'savings');
+    const ext = wallets.filter((w) => w.role === 'extra');
+    if (sav.length !== 1 || ext.length !== 1) return fail(t('errRoles'));
 
     setBusy(true); setError('');
+    const prevUrl = localStorage.getItem('fin.apiUrl'), prevToken = localStorage.getItem('fin.token');
+    const restore = () => {
+      if (prevUrl === null) localStorage.removeItem('fin.apiUrl'); else localStorage.setItem('fin.apiUrl', prevUrl);
+      if (prevToken === null) localStorage.removeItem('fin.token'); else localStorage.setItem('fin.token', prevToken);
+    };
     try {
+      // config ชั่วคราวเพื่อ pull ตรวจว่าเซิร์ฟเวอร์มีข้อมูลอยู่แล้วหรือไม่
       localStorage.setItem('fin.apiUrl', apiUrl.trim());
       localStorage.setItem('fin.token', token.trim());
+      let data: any;
+      try { data = (await callApi('pull')).data; } catch { restore(); setError(t('errConnect')); return; }
+      if (Object.keys(data?.settings ?? {}).length > 0 || (data?.wallets ?? []).length > 0) {
+        await sync(); // มีข้อมูลเดิม: ใช้ของเดิม ไม่เขียนทับ
+        configVersion.value += 1;
+        return;
+      }
+      restore(); // บันทึกข้อมูลก่อน แล้วค่อยตั้ง config เป็นขั้นสุดท้าย
       await saveSetting('weeklyCeiling', weekly);
       await saveSetting('expectedSalary', sal);
       await saveSetting('startDate', today);
-      const sav = wallets.find((w) => w.role === 'savings');
-      const ext = wallets.find((w) => w.role === 'extra');
-      if (sav) await saveSetting('savingsWalletId', sav.id);
-      if (ext) await saveSetting('extraWalletId', ext.id);
+      await saveSetting('savingsWalletId', sav[0].id);
+      await saveSetting('extraWalletId', ext[0].id);
       for (const w of wallets) await save('wallets', w);
+      localStorage.setItem('fin.apiUrl', apiUrl.trim());
+      localStorage.setItem('fin.token', token.trim());
       configVersion.value += 1;
       void sync().catch(() => {});
     } catch {
+      restore();
       setError(t('errSave'));
     } finally {
       setBusy(false);

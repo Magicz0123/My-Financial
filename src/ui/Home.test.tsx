@@ -2,8 +2,14 @@ import 'fake-indexeddb/auto';
 import { cleanup, fireEvent, render, waitFor } from '@testing-library/preact';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Home } from './Home';
+import * as store from '../data/store';
 import { state, outboxCount } from '../data/store';
 import type { AppState, Tx } from '../core/types';
+
+vi.mock('../data/store', async (orig) => {
+  const a: any = await orig();
+  return { ...a, save: vi.fn(a.save) };
+});
 
 const NOW = new Date('2026-12-21T05:00:00Z'); // วันจันทร์ 21 ธ.ค. เวลาไทย
 const mem = new Map<string, string>();
@@ -90,28 +96,94 @@ describe('Home', () => {
     expect(getByLabelText('โทเคน')).toBeTruthy();
   });
 
-  it('setup saves config, settings and wallets', async () => {
-    localStorage.removeItem('fin.apiUrl');
-    localStorage.removeItem('fin.token');
-    state.value = baseState();
-    const { getByLabelText, getByRole, getAllByLabelText } = render(<Home />);
-    fireEvent.input(getByLabelText('ที่อยู่ API (URL)'), { target: { value: 'https://x.test/exec' } });
-    fireEvent.input(getByLabelText('โทเคน'), { target: { value: 'secret' } });
-    fireEvent.input(getByLabelText('เพดานใช้จ่ายรายสัปดาห์ (บาท)'), { target: { value: '1,412' } });
-    fireEvent.input(getByLabelText('เงินเดือนที่คาดว่าจะได้ (บาท)'), { target: { value: '30000' } });
-    fireEvent.input(getAllByLabelText('ยอดตั้งต้น (บาท)')[0], { target: { value: '500' } });
-    fireEvent.submit(getByRole('button', { name: 'เริ่มใช้งาน' }).closest('form')!);
-    await waitFor(() => expect(localStorage.getItem('fin.token')).toBe('secret'));
-    await waitFor(() => expect(state.value!.wallets).toHaveLength(4));
-    expect(state.value!.settings.weeklyCeiling).toBe(141200);
+});
+
+describe('Setup', () => {
+  const emptyPull = { ok: true, data: { wallets: [], categories: [], txs: [], friends: [], bills: [], pending: [], settings: {}, overrides: {} } };
+  let stored: Record<string, any[]> = {};
+  const stubServer = (body: any = emptyPull) => { stored = {}; vi.stubGlobal('fetch', vi.fn(async (_u: string, init: any) => {
+    const b = JSON.parse(init.body);
+    if (b.action === 'upsert') { stored[b.table] = [...(stored[b.table] ?? []), ...b.rows]; return new Response(JSON.stringify({ ok: true, count: b.rows.length })); }
+    const kv = (t: string) => Object.fromEntries((stored[t] ?? []).map((r) => [r.key, r.value]));
+    const d = body.data;
+    return new Response(JSON.stringify({ ok: true, data: { ...d, ...(Object.keys(stored).length ? { wallets: stored.wallets ?? [], settings: kv('settings') } : {}) } }));
+  })); };
+  const fillValid = (q: ReturnType<typeof render>) => {
+    fireEvent.input(q.getByLabelText('ที่อยู่ API (URL)'), { target: { value: 'https://x.test/exec' } });
+    fireEvent.input(q.getByLabelText('โทเคน'), { target: { value: 'secret' } });
+    fireEvent.input(q.getByLabelText('เพดานใช้จ่ายรายสัปดาห์ (บาท)'), { target: { value: '1,412' } });
+    fireEvent.input(q.getByLabelText('เงินเดือนที่คาดว่าจะได้ (บาท)'), { target: { value: '30000' } });
+  };
+  const submit = (q: ReturnType<typeof render>) => fireEvent.submit(q.getByRole('button', { name: 'เริ่มใช้งาน' }).closest('form')!);
+  beforeEach(() => {
+    localStorage.removeItem('fin.apiUrl'); localStorage.removeItem('fin.token');
+    state.value = baseState(); stubServer();
+  });
+
+  // ต้องรันก่อนเทสต์ที่เขียน IndexedDB (ใช้ร่วมกันทั้งไฟล์)
+  it('adopts existing server data instead of overwriting it', async () => {
+    stubServer({ ok: true, data: { ...emptyPull.data, settings: { startDate: '2026-01-05', weeklyCeiling: 99900, expectedSalary: 100, savingsWalletId: 'a', extraWalletId: 'b' }, wallets: [{ id: 'a', name: 'ออม', type: 'bank', role: 'savings', openingBalance: 0 }] } });
+    const q = render(<Home />);
+    fillValid(q); submit(q);
+    await waitFor(() => expect(q.queryByLabelText('โทเคน')).toBeNull());
+    expect(localStorage.getItem('fin.token')).toBe('secret');
+    await waitFor(() => expect(state.value!.settings.startDate).toBe('2026-01-05'));
+    expect(state.value!.settings.weeklyCeiling).toBe(99900);
+    expect(state.value!.wallets.map((w) => w.id)).toEqual(['a']);
+    const calls = (fetch as any).mock.calls.map((c: any) => JSON.parse(c[1].body).action);
+    expect(calls).not.toContain('upsert');
+  });
+
+  it.each([
+    ['non-https URL', (q: any) => fireEvent.input(q.getByLabelText('ที่อยู่ API (URL)'), { target: { value: 'http://x.test' } }), 'กรอกที่อยู่ API'],
+    ['empty token', (q: any) => fireEvent.input(q.getByLabelText('โทเคน'), { target: { value: ' ' } }), 'กรอกโทเคน'],
+    ['zero ceiling', (q: any) => fireEvent.input(q.getByLabelText('เพดานใช้จ่ายรายสัปดาห์ (บาท)'), { target: { value: '0' } }), 'เพดานรายสัปดาห์'],
+    ['invalid ceiling', (q: any) => fireEvent.input(q.getByLabelText('เพดานใช้จ่ายรายสัปดาห์ (บาท)'), { target: { value: 'abc' } }), 'เพดานรายสัปดาห์'],
+    ['invalid opening', (q: any) => fireEvent.input(q.getAllByLabelText('ยอดตั้งต้น (บาท)')[0], { target: { value: 'x1' } }), 'ยอดตั้งต้น'],
+    ['missing savings wallet', (q: any) => fireEvent.click(q.getByRole('button', { name: /ลบกระเป๋า บัญชีเงินออม/ })), 'อย่างละใบพอดี'],
+  ])('rejects %s', async (_n, mutate, msg) => {
+    const q = render(<Home />);
+    fillValid(q); mutate(q); submit(q);
+    await waitFor(() => expect(q.getByRole('alert').textContent).toContain(msg));
+    expect(localStorage.getItem('fin.token')).toBeNull();
+    expect(state.value!.wallets).toHaveLength(0);
+  });
+
+  it('saves config, settings, both role wallet ids and wallets', async () => {
+    const q = render(<Home />);
+    fillValid(q);
+    fireEvent.input(q.getAllByLabelText('ยอดตั้งต้น (บาท)')[0], { target: { value: '500' } });
+    submit(q);
+    await waitFor(() => expect(q.queryByLabelText('โทเคน')).toBeNull());
     const s = state.value!;
     expect(localStorage.getItem('fin.apiUrl')).toBe('https://x.test/exec');
+    expect(s.settings.weeklyCeiling).toBe(141200);
     expect(s.settings.expectedSalary).toBe(3000000);
     expect(s.settings.startDate).toBe('2026-12-21');
-    const sav = s.wallets.find((w) => w.role === 'savings')!;
-    const ext = s.wallets.find((w) => w.role === 'extra')!;
-    expect(s.settings.savingsWalletId).toBe(sav.id);
-    expect(s.settings.extraWalletId).toBe(ext.id);
+    expect(s.wallets).toHaveLength(4);
+    expect(s.settings.savingsWalletId).toBe(s.wallets.find((w) => w.role === 'savings')!.id);
+    expect(s.settings.extraWalletId).toBe(s.wallets.find((w) => w.role === 'extra')!.id);
     expect(s.wallets.find((w) => w.role === 'normal')!.openingBalance).toBe(50000);
+  });
+
+  it('failed save leaves no config and a retry does not duplicate wallets', async () => {
+    (store.save as any).mockImplementationOnce(async () => { throw new Error('idb'); });
+    const q = render(<Home />);
+    fillValid(q); submit(q);
+    await waitFor(() => expect(q.getByRole('alert').textContent).toContain('บันทึกไม่สำเร็จ'));
+    expect(localStorage.getItem('fin.apiUrl')).toBeNull();
+    expect(localStorage.getItem('fin.token')).toBeNull();
+    submit(q);
+    await waitFor(() => expect(q.queryByLabelText('โทเคน')).toBeNull());
+    expect(localStorage.getItem('fin.token')).toBe('secret');
+    expect(state.value!.wallets).toHaveLength(4);
+  });
+
+  it('unreachable server blocks setup without saving config', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => { throw new TypeError('network'); }));
+    const q = render(<Home />);
+    fillValid(q); submit(q);
+    await waitFor(() => expect(q.getByRole('alert').textContent).toContain('เชื่อมต่อไม่สำเร็จ'));
+    expect(localStorage.getItem('fin.token')).toBeNull();
   });
 });
