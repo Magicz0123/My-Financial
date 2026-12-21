@@ -1,0 +1,46 @@
+import { describe, it, expect } from 'vitest';
+import { deductionsYear } from './deductions';
+import type { Category, Tx } from './types';
+
+const cat = (id: string, p: Partial<Category> = {}): Category => ({ id, name: id, emoji: 'x', color: '#000', kind: 'expense', ...p });
+let n = 0;
+const tx = (p: Partial<Tx>): Tx => ({ id: 't' + ++n, date: '2026-06-01', kind: 'expense', amount: 100, createdAt: '2026-06-01T00:00', ...p });
+
+describe('deductionsYear', () => {
+  const cats = [
+    cat('ins', { deductionType: 'life_insurance' }),
+    cat('don', { deductionType: 'donation' }),
+    cat('health', { deductionType: 'health_insurance' }),
+    cat('health-sub', { parentId: 'health' }),
+    cat('food'),
+  ];
+
+  it('sums tagged expense categories and shows caps', () => {
+    const r = deductionsYear([
+      tx({ categoryId: 'ins', amount: 500000 }), tx({ categoryId: 'ins', amount: 250000 }),
+      tx({ categoryId: 'don', amount: 100000 }), tx({ categoryId: 'food', amount: 99999 }),
+    ], cats, { life_insurance: 10000000, rmf: 50000000 }, 2026);
+    expect(r).toEqual([
+      { type: 'donation', total: 100000 },
+      { type: 'life_insurance', total: 750000, cap: 10000000 },
+      { type: 'rmf', total: 0, cap: 50000000 },
+    ]);
+  });
+
+  it('counts a subcategory through its parent', () => {
+    const r = deductionsYear([tx({ categoryId: 'health-sub', amount: 4200 })], cats, {}, 2026);
+    expect(r).toEqual([{ type: 'health_insurance', total: 4200 }]);
+  });
+
+  it('ignores deleted, non-expense and other-year txs; Dec 31 vs Jan 1', () => {
+    const r = deductionsYear([
+      tx({ categoryId: 'ins', amount: 1, date: '2026-12-31' }),
+      tx({ categoryId: 'ins', amount: 10, date: '2027-01-01' }),
+      tx({ categoryId: 'ins', amount: 100, date: '2025-12-31' }),
+      tx({ categoryId: 'ins', amount: 1000, deleted: true }),
+      tx({ categoryId: 'ins', amount: 10000, kind: 'income' }),
+      tx({ amount: 100000 }),
+    ], cats, {}, 2026);
+    expect(r).toEqual([{ type: 'life_insurance', total: 1 }]);
+  });
+});
