@@ -13,6 +13,7 @@ vi.mock('../data/stocks', async (orig) => {
     ...a,
     confirmInbox: vi.fn(async (item: InboxItem, ev: StockEvent) => {
       store.stockInbox.value = store.stockInbox.value.map((x: InboxItem) => (x.id === item.id ? { ...x, status: 'confirmed' } : x));
+      store.stockEvents.value = [...store.stockEvents.value, ev];
       return ev;
     }),
     discardInbox: vi.fn(async (id: string) => {
@@ -132,14 +133,15 @@ describe('StockInbox', () => {
     const btn = () => s.getByText('ยืนยันรายการนี้') as HTMLButtonElement;
     expect(btn().disabled).toBe(true);
     fireEvent.change(s.getByLabelText('ชนิด'), { target: { value: 'free_share' } });
+    fireEvent.change(s.getByLabelText('ตลาด'), { target: { value: 'TH' } });
     type(s.getByLabelText('ชื่อหุ้น'), 'PTT');
-    type(s.getByLabelText('วันที่'), '2026-12-19');
+    fireEvent.change(s.getByLabelText('วันที่'), { target: { value: '2026-12-19' } });
     type(s.getByLabelText('จำนวนหุ้น'), '10');
     expect(btn().disabled).toBe(false);
     fireEvent.click(btn());
     await waitFor(() => expect(confirmInbox).toHaveBeenCalled());
     const ev = confirmInbox.mock.calls[0][1];
-    expect(ev).toMatchObject({ kind: 'free_share', symbol: 'PTT', date: '2026-12-19', shares: '10' });
+    expect(ev).toMatchObject({ kind: 'free_share', market: 'TH', symbol: 'PTT', date: '2026-12-19', shares: '10' });
   });
 
   it('deposit requires a bank wallet', async () => {
@@ -184,5 +186,70 @@ describe('StockInbox', () => {
     fireEvent.click(within(section(1)).getByText('ทิ้งรายการนี้'));
     await waitFor(() => expect((stocks.discardInbox as any)).toHaveBeenCalledWith('a'));
     await waitFor(() => expect(document.querySelectorAll('section[aria-label^="สลิปที่"]').length).toBe(0));
+  });
+
+  it('bare symbol without market: confirm disabled until a market is chosen, then booked as US', async () => {
+    stockInbox.value = [item('a', buy({ market: undefined, symbol: 'AAPL', rate: undefined }))];
+    render(<StockInbox />);
+    const s = within(section(1));
+    const btn = () => s.getByText('ยืนยันรายการนี้') as HTMLButtonElement;
+    expect((s.getByLabelText('ตลาด') as HTMLSelectElement).value).toBe('');
+    expect([...(s.getByLabelText('ตลาด') as HTMLSelectElement).options].map((o) => o.textContent)).toContain('เลือกตลาด');
+    expect(btn().disabled).toBe(true);
+    fireEvent.change(s.getByLabelText('ตลาด'), { target: { value: 'US' } });
+    expect(btn().disabled).toBe(false);
+    fireEvent.click(btn());
+    await waitFor(() => expect(confirmInbox).toHaveBeenCalled());
+    const ev = confirmInbox.mock.calls[0][1];
+    expect(ev).toMatchObject({ market: 'US', symbol: 'AAPL' });
+    expect(stocks.needsDaily(ev)).toBe(true);
+  });
+
+  it('draft market US with bare symbol is prefilled; ticker with colon defaults to US; TH PTT unchanged', async () => {
+    stockInbox.value = [
+      item('a', buy({ market: 'US', symbol: 'AAPL' })),
+      item('b', buy({ market: undefined, symbol: 'NASDAQ:MSFT', orderRef: 'R2' })),
+      item('c', buy({ market: 'TH', symbol: 'PTT', orderRef: 'R3' })),
+    ];
+    render(<StockInbox />);
+    expect((within(section(1)).getByLabelText('ตลาด') as HTMLSelectElement).value).toBe('US');
+    expect((within(section(2)).getByLabelText('ตลาด') as HTMLSelectElement).value).toBe('US');
+    fireEvent.click(within(section(3)).getByText('ยืนยันรายการนี้'));
+    await waitFor(() => expect(confirmInbox).toHaveBeenCalled());
+    expect(confirmInbox.mock.calls[0][1]).toMatchObject({ market: 'TH', symbol: 'PTT' });
+  });
+
+  it('confirm all re-checks duplicates within the batch and reports counts', async () => {
+    stockInbox.value = [item('a', buy()), item('b', buy()), item('c', buy({ orderRef: 'R9', symbol: 'NASDAQ:MSFT' }), ['bad_ref'])];
+    const { getByText } = render(<StockInbox />);
+    fireEvent.click(getByText('ยืนยันทั้งหมดที่ไม่มีเตือน'));
+    await waitFor(() => expect(confirmInbox).toHaveBeenCalledTimes(1));
+    expect(confirmInbox.mock.calls[0][0].id).toBe('a');
+    await waitFor(() => getByText('ยืนยันแล้ว 1 รายการ · ข้าม 2 รายการ (มีเตือนหรือซ้ำ ต้องตรวจเอง) · ไม่สำเร็จ 0 รายการ'));
+    getByText(/ซ้ำกับรายการวันที่/);
+  });
+
+  it('confirm all counts a failed item separately and continues', async () => {
+    confirmInbox.mockImplementationOnce(async () => { throw new Error('x'); });
+    stockInbox.value = [item('a', buy()), item('b', buy({ orderRef: 'R2', symbol: 'NASDAQ:MSFT' }))];
+    const { getByText } = render(<StockInbox />);
+    fireEvent.click(getByText('ยืนยันทั้งหมดที่ไม่มีเตือน'));
+    await waitFor(() => getByText('ยืนยันแล้ว 1 รายการ · ข้าม 0 รายการ (มีเตือนหรือซ้ำ ต้องตรวจเอง) · ไม่สำเร็จ 1 รายการ'));
+  });
+
+  it('errors are linked by aria-describedby and not part of the label', () => {
+    stockInbox.value = [item('a', buy())];
+    render(<StockInbox />);
+    const s = within(section(1));
+    const price = s.getByLabelText('ราคา');
+    type(price, '12x');
+    expect(price.getAttribute('aria-invalid')).toBe('true');
+    const err = document.getElementById(price.getAttribute('aria-describedby')!)!;
+    expect(err.textContent).toBe('ตัวเลขไม่ถูกต้อง');
+    expect(err.closest('label')).toBeNull();
+    type(s.getByLabelText('ชื่อหุ้น'), 'a b');
+    expect(s.getByLabelText('ชื่อหุ้น').getAttribute('aria-invalid')).toBe('true');
+    type(price, '');
+    expect(s.getByText('ยืนยันรายการนี้').getAttribute('aria-describedby')).toMatch(/missing$/);
   });
 });

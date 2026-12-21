@@ -126,3 +126,4 @@ select.chip, input.chip { padding-right: 10px; }
 .si-badges { display: flex; flex-wrap: wrap; gap: 6px; }
 .badge { display: inline-block; padding: 4px 10px; font-size: 14px; color: var(--ink); border: 1px solid var(--line); border-radius: 999px; }
 .badge-warn { border-color: var(--warn); color: var(--warn); font-weight: 600; }
+.fieldwrap { display: grid; gap: 4px; }
