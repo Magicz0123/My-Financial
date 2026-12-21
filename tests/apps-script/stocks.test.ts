@@ -65,6 +65,7 @@ function load(opts: { props?: Record<string, string>; resolver?: Resolver; fetch
   const props: Record<string, string> = { TOKEN: T, ...(opts.props ?? {}) };
   const state = { resolver: opts.resolver ?? (() => ''), fetch: opts.fetch ?? (() => ({ code: 500, body: '' })), lockOk: true, race: false, insertFails: false };
   const sleeps: number[] = [];
+  const order: string[] = [];
   const fetchCalls: { url: string; opts: any }[] = [];
   const ss = {
     getSheetByName: (n: string) => sheets[n] ?? null,
@@ -76,10 +77,10 @@ function load(opts: { props?: Record<string, string>; resolver?: Resolver; fetch
   };
   let uuid = 0;
   const sandbox: Record<string, unknown> = {
-    SpreadsheetApp: { getActiveSpreadsheet: () => ss, flush: () => {} },
+    SpreadsheetApp: { getActiveSpreadsheet: () => ss, flush: () => void order.push('flush') },
     PropertiesService: { getScriptProperties: () => ({ getProperty: (k: string) => props[k] ?? null, setProperty: (k: string, v: string) => void (props[k] = v) }) },
     ContentService: { MimeType: { JSON: 'JSON' }, createTextOutput: (s: string) => ({ setMimeType() { return this; }, getContent: () => s }) },
-    LockService: { getScriptLock: () => ({ tryLock: () => state.lockOk, releaseLock() {} }) },
+    LockService: { getScriptLock: () => ({ tryLock: () => state.lockOk, releaseLock: () => void order.push('release') }) },
     UrlFetchApp: {
       fetch(url: string, o: any) {
         fetchCalls.push({ url, opts: o });
@@ -110,7 +111,7 @@ function load(opts: { props?: Record<string, string>; resolver?: Resolver; fetch
   for (const f of FILES) vm.runInContext(readFileSync(resolve(process.cwd(), 'apps-script', f), 'utf8'), ctx, { filename: f });
   const run = (code: string) => vm.runInContext(code, ctx);
   const call = (body: unknown) => JSON.parse((ctx as any).doPost({ postData: { contents: JSON.stringify(body) } }).getContent());
-  return { sheets, props, state, fetchCalls, sleeps, run, call };
+  return { sheets, props, state, fetchCalls, sleeps, order, run, call };
 }
 
 const base64Decode = (s: string) => Array.from(Buffer.from(s, 'base64')).map((b) => (b > 127 ? b - 256 : b));
@@ -422,5 +423,36 @@ describe('fix round 1', () => {
     const r = b.call({ token: T, action: 'prices', symbols: ['NASDAQ:AAPL'], dates: [] });
     expect(r.prices['NASDAQ:AAPL'].price).toBeNull();
     expect(r.usdThb.now).toBe('1234.5');
+  });
+
+  it('prices flushes inside the lock, before release', () => {
+    const b = load({ resolver: () => '1.5' });
+    b.call({ token: T, action: 'prices', symbols: ['X'], dates: [] });
+    expect(b.order.slice(0, 2)).toEqual(['flush', 'release']);
+  });
+
+  it('prices dedupes symbols and dates before writing', () => {
+    const b = load({ resolver: () => '1.5' });
+    const r = b.call({ token: T, action: 'prices', symbols: ['X', 'X', 'Y'], dates: ['2026-12-21', '2026-12-21'] });
+    expect(r.ok).toBe(true);
+    const f = Object.values(b.sheets.prices.formulas);
+    expect(f).toHaveLength(4); // USDTHB, X, Y, one date block
+    expect(new Set(f).size).toBe(4);
+  });
+
+  it('readSlips stops at the time budget and returns partial', () => {
+    const b = withAi();
+    b.run('setup()');
+    let t = 0;
+    b.run('nowMs_ = function () { return globalThis.__t; }; globalThis.__t = 0;');
+    b.fetchCalls.length = 0;
+    const origFetch = b.state.fetch;
+    b.state.fetch = (u, o) => { b.run('globalThis.__t += 200000'); return origFetch(u, o); };
+    void t;
+    const r = b.call({ token: T, action: 'readSlips', images: [img('a'), img('b'), img('c')] });
+    expect(r.ok).toBe(true);
+    expect(r.partial).toBe(true);
+    expect(r.items).toHaveLength(2); // 200s ok, 400s > 300s stop before the third
+    expect(b.call({ token: T, action: 'pull' }).data.stock_inbox).toHaveLength(2);
   });
 });

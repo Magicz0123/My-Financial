@@ -8,6 +8,7 @@ var SLIP_NUM_FIELDS = ['shares', 'price', 'amount', 'thb', 'usd', 'rate', 'commi
   'gross', 'whtRate', 'wht', 'net', 'companyTaxRate'];
 var SLIP_TEXT_FIELDS = ['symbol', 'orderRef'];
 var SLIP_FEE_FIELDS = ['commission', 'vat', 'otherFee'];
+var SLIP_BUDGET_MS = 300 * 1000;
 var GEMINI_DEFAULT_MODEL = 'gemini-2.5-flash';
 
 var SLIP_PROMPT = [
@@ -167,6 +168,8 @@ function processSlip_(ss, im, h, apiKey, model, done) {
   }
 }
 
+function nowMs_() { return Date.now(); }
+
 function readSlipsAction_(ss, req) {
   if (!validSlipImages_(req.images)) return { ok: false, error: 'bad_request' };
   var hashes;
@@ -181,7 +184,9 @@ function readSlipsAction_(ss, req) {
   var model = props.getProperty('GEMINI_MODEL') || GEMINI_DEFAULT_MODEL;
   var done = {};
   var items = [];
+  var started = nowMs_();
   for (var i = 0; i < req.images.length; i++) {
+    if (nowMs_() - started > SLIP_BUDGET_MS) return { ok: true, items: items, partial: true };
     var r = processSlip_(ss, req.images[i], hashes[i], apiKey, model, done);
     if (r.error) return { ok: false, error: r.error };
     items.push(r.item);

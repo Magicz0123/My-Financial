@@ -125,15 +125,20 @@ function readPrices_(sheet, L, req, at) {
   return { out: out, loading: loading };
 }
 
-function pricesAction_(ss, req) {
-  if (!validPricesReq_(req)) return { ok: false, error: 'bad_request' };
+function uniq_(a) { return a.filter(function (v, i) { return a.indexOf(v) === i; }); }
+
+function pricesAction_(ss, req0) {
+  if (!validPricesReq_(req0)) return { ok: false, error: 'bad_request' };
+  var req = { symbols: uniq_(req0.symbols), dates: uniq_(req0.dates) };
   // Lock only while writing missing formulas; cached reads never wait on it.
   var sheet = ss.getSheetByName('prices');
-  if (!sheet || priceMissing_(priceLayout_(sheet), req).syms.length || priceMissing_(priceLayout_(sheet), req).dates.length) {
+  var miss = priceMissing_(priceLayout_(sheet), req);
+  if (!sheet || miss.syms.length || miss.dates.length) {
     var lock = LockService.getScriptLock();
     if (!lock.tryLock(LOCK_WAIT_MS)) return { ok: false, error: 'busy' };
     try {
       writeMissingPrices_(ss, req);
+      SpreadsheetApp.flush(); // commit before the lock is released
     } finally {
       lock.releaseLock();
     }
