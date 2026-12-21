@@ -10,8 +10,6 @@ const bahtText = (s: number) => String(s / 100).replace(/\.(\d)$/, '.$10');
 export function Pending() {
   const s = state.value;
   const busyRef = useRef(false);
-  // การโอนที่สร้างแล้วแต่ปิดรายการรอโอนไม่สำเร็จ: ลองใหม่ต้องไม่สร้างซ้ำ
-  const createdRef = useRef<Record<string, string>>({});
   const [openId, setOpenId] = useState<string | null>(null);
   const [fromId, setFromId] = useState('');
   const [text, setText] = useState('');
@@ -37,20 +35,22 @@ export function Pending() {
     try { await fn(); } catch { setError(t(errKey)); } finally { busyRef.current = false; setBusy(false); }
   }
 
+  // id ของการโอนผูกกับรายการรอโอน: กดซ้ำ/ออกแล้วกลับมากด จะเขียนทับแถวเดิม ไม่เกิดการโอนซ้ำ
+  const transferId = (p: PendingTransfer) => `pt-${p.id}`;
+  const existingTransfer = (p: PendingTransfer) => s.txs.find((x) => x.id === transferId(p) && !x.deleted);
+
   const confirm = (p: PendingTransfer) => {
-    const done = createdRef.current[p.id];
+    const exists = !!existingTransfer(p);
     const amount = parseBaht(text);
-    if (!done) {
+    if (!exists) {
       if (amount === null) { setMsg(t('pendingBadAmount')); return; }
       if (!fromId || fromId === p.toWalletId || !wallets.some((w) => w.id === fromId)) { setMsg(t('pendingNoSource')); return; }
     }
     setMsg('');
     return run(async () => {
-      let txId = done;
-      if (!txId) {
-        txId = newId();
+      const txId = transferId(p);
+      if (!existingTransfer(p)) {
         await saveTx({ id: txId, createdAt: new Date().toISOString(), date: bkkDate(new Date()), kind: 'transfer', amount: amount!, walletId: fromId, toWalletId: p.toWalletId });
-        createdRef.current[p.id] = txId;
       }
       try {
         const cur = state.value?.pending.find((x) => x.id === p.id) ?? p;
@@ -59,12 +59,16 @@ export function Pending() {
         setError(t('pendingErrClose'));
         return;
       }
-      delete createdRef.current[p.id];
       setOpenId(null);
     }, 'pendingErrTx');
   };
 
-  const cancel = (p: PendingTransfer) => run(async () => {
+  const cancel = (p: PendingTransfer) => {
+    // มีการโอนที่บันทึกแล้ว: ห้ามยกเลิก ไม่งั้นจะเหลือการโอนลอย ให้ยืนยันเพื่อปิดรายการแทน
+    if (existingTransfer(p)) { setOpenId(null); setError(t('pendingCancelBlocked')); return; }
+    return doCancel(p);
+  };
+  const doCancel = (p: PendingTransfer) => run(async () => {
     await save('pending', { ...p, status: 'cancelled' as const });
     if (openId === p.id) setOpenId(null);
   }, 'pendingErrCancel');

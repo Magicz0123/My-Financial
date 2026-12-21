@@ -4,7 +4,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Wallets } from './Wallets';
 import * as store from '../data/store';
 import { state, discardLocal } from '../data/store';
-import { walletBalance, spendableTotal } from '../core/wallets';
+import { walletBalance } from '../core/wallets';
+import { weekStatus } from '../core/week';
 import type { AppState } from '../core/types';
 
 vi.mock('../data/store', async (orig) => {
@@ -60,6 +61,16 @@ describe('Wallets', () => {
     await waitFor(() => expect(walletBalance(state.value!, 'w1')).toBe(42000));
   });
 
+  it('reconcile with a higher actual balance creates a positive adjust', async () => {
+    const { getAllByText, getByLabelText, getByText } = render(<Wallets />);
+    fireEvent.click(getAllByText('ปรับยอดให้ตรงจริง')[0]);
+    type(getByLabelText('ยอดจริง (บาท)'), '620.50');
+    fireEvent.click(getByText('บันทึกยอดจริง'));
+    await waitFor(() => expect(saveTx).toHaveBeenCalledTimes(1));
+    expect(lastTx()).toMatchObject({ kind: 'adjust', amount: 12050, walletId: 'w1' });
+    await waitFor(() => expect(walletBalance(state.value!, 'w1')).toBe(62050));
+  });
+
   it('reconcile accepts actual balance 0', async () => {
     const { getAllByText, getByLabelText, getByText } = render(<Wallets />);
     fireEvent.click(getAllByText('ปรับยอดให้ตรงจริง')[0]);
@@ -100,6 +111,7 @@ describe('Wallets', () => {
 
   it('topup from extra wallet raises this week budget', async () => {
     const { getByText, getByLabelText } = render(<Wallets />);
+    const before = weekStatus(state.value!, NOW).budget;
     fireEvent.click(getByText('โอนเข้างบสัปดาห์นี้'));
     type(getByLabelText('ยอดที่โอน (บาท)'), '1,000');
     fireEvent.change(getByLabelText('เข้ากระเป๋า'), { target: { value: 'w2' } });
@@ -107,6 +119,7 @@ describe('Wallets', () => {
     await waitFor(() => expect(saveTx).toHaveBeenCalledTimes(1));
     expect(lastTx()).toMatchObject({ kind: 'topup', amount: 100000, walletId: 'w-e', toWalletId: 'w2' });
     await waitFor(() => expect(walletBalance(state.value!, 'w-e')).toBe(200000));
+    expect(weekStatus(state.value!, NOW).budget - before).toBe(100000);
     expect(walletBalance(state.value!, 'w2')).toBe(200000);
   });
 
@@ -140,8 +153,7 @@ describe('Wallets', () => {
 
   it('shows spendable total excluding savings and extra', () => {
     const { getByText } = render(<Wallets />);
-    // เงินสด 500 + กสิกร 1000 (+ เก่าที่ archived 9.99 ถูกนับโดย core)
-    expect(spendableTotal(state.value!)).toBe(150000 + 999);
-    expect(getByText(/ใช้ได้รวม/).textContent).toContain('฿1,509.99') // known core issue: archived wallets counted (Task 6 deferred);
+    // เงินสด 500 + กสิกร 1000; กระเป๋า archived (9.99) ไม่นับ
+    expect(getByText(/ใช้ได้รวม/).textContent).toContain('฿1,500');
   });
 });

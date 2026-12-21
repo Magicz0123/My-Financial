@@ -111,20 +111,40 @@ describe('Pending', () => {
     expect(saveTx).not.toHaveBeenCalled();
   });
 
-  it('if closing the pending fails, tells the user and retry does not duplicate the transfer', async () => {
+  it('if closing the pending fails, tells the user; remount + tap again keeps exactly one transfer', async () => {
     const orig = save.getMockImplementation()!;
     save.mockImplementationOnce(async () => { throw new Error('idb'); });
-    const { getAllByText, getByText, findByText } = render(<Pending />);
-    fireEvent.click(getAllByText('โอนแล้ว')[0]);
-    fireEvent.click(getByText('ยืนยันโอนแล้ว'));
-    await findByText(/บันทึกการโอนแล้ว แต่ปิดรายการรอโอนไม่สำเร็จ/);
+    const first = render(<Pending />);
+    fireEvent.click(first.getAllByText('โอนแล้ว')[0]);
+    fireEvent.click(first.getByText('ยืนยันโอนแล้ว'));
+    await first.findByText(/บันทึกการโอนแล้ว แต่ปิดรายการรอโอนไม่สำเร็จ/);
     expect(state.value!.txs).toHaveLength(1);
     expect(pend('p1').status).toBe('pending');
+    first.unmount();
     save.mockImplementation(orig);
-    fireEvent.click(getByText('ยืนยันโอนแล้ว'));
+    const second = render(<Pending />);
+    fireEvent.click(second.getAllByText('โอนแล้ว')[0]);
+    fireEvent.click(second.getByText('ยืนยันโอนแล้ว'));
     await waitFor(() => expect(pend('p1').status).toBe('done'));
     expect(state.value!.txs).toHaveLength(1);
     expect(pend('p1').txId).toBe(state.value!.txs[0].id);
+    expect(walletBalance(state.value!, 'w2')).toBe(55000);
+  });
+
+  it('cancel is blocked when the transfer already exists (no orphan transfer)', async () => {
+    const orig = save.getMockImplementation()!;
+    save.mockImplementationOnce(async () => { throw new Error('idb'); });
+    const first = render(<Pending />);
+    fireEvent.click(first.getAllByText('โอนแล้ว')[0]);
+    fireEvent.click(first.getByText('ยืนยันโอนแล้ว'));
+    await first.findByText(/บันทึกการโอนแล้ว แต่ปิดรายการรอโอนไม่สำเร็จ/);
+    first.unmount();
+    save.mockImplementation(orig);
+    const second = render(<Pending />);
+    fireEvent.click(second.getAllByText('ยกเลิก')[0]);
+    await second.findByText(/บันทึกการโอนไปแล้ว ยกเลิกไม่ได้/);
+    expect(pend('p1').status).toBe('pending');
+    expect(state.value!.txs).toHaveLength(1);
   });
 
   it('shows empty state', () => {

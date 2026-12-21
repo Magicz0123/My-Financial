@@ -2,7 +2,7 @@ import { useRef, useState } from 'preact/hooks';
 import { formatBaht, parseBaht } from '../core/money';
 import { bkkDate } from '../core/time';
 import type { Wallet, WalletType } from '../core/types';
-import { makeAdjustment, spendableTotal, walletBalance } from '../core/wallets';
+import { makeAdjustment, walletBalance } from '../core/wallets';
 import { newId, save, saveTx, state } from '../data/store';
 import { strings, t } from './strings';
 
@@ -26,6 +26,8 @@ export function Wallets() {
   if (!s) return <main class="page"><p class="muted">{t('loading')}</p></main>;
   const wallets = s.wallets.filter((w) => !w.archived);
   const normals = wallets.filter((w) => w.role === 'normal');
+  // ไม่ใช้ spendableTotal ของ core เพราะนับกระเป๋าที่เก็บแล้วด้วย
+  const spendable = normals.reduce((sum, w) => sum + walletBalance(s, w.id), 0);
 
   const open = (p: Panel, init: { text?: string; w?: Wallet } = {}) => {
     setPanel(p); setMsg(''); setError(''); setText(init.text ?? '');
@@ -114,7 +116,7 @@ export function Wallets() {
         <h1 class="title">{t('walletsTitle')}</h1>
         <a class="btn-quiet" href="#/" aria-label={t('qaClose')}>✕</a>
       </div>
-      <p class="hero-line">{t('walletSpendable', formatBaht(spendableTotal(s)))}</p>
+      <p class="hero-line">{t('walletSpendable', formatBaht(spendable))}</p>
 
       {wallets.length === 0 && <p class="muted">{t('walletNoWallets')}</p>}
       <div class="rows">
