@@ -150,4 +150,15 @@ describe('taxYear', () => {
     expect(r2.thb).toBeNull(); expect(r2.incomplete).toBe(true);
     expect(r2.parts.every(p => p.principalThb === null && p.gainThb === null && p.incomplete)).toBe(true);
   });
+
+  it('month filter keeps only remittances whose fx_sell is in that month', () => {
+    const events = [
+      ev({ kind: 'fx_buy', id: 'B', date: '2026-10-01', usd: '200', thb: '6800', rate: '34', rateSource: 'slip' }),
+      ev({ kind: 'fx_sell', id: 'N', date: '2026-11-10', usd: '100', thb: '3450', rate: '34.5', rateSource: 'slip' }),
+      ev({ kind: 'fx_sell', id: 'D', date: '2026-12-10', usd: '100', thb: '3450', rate: '34.5', rateSource: 'slip' }),
+    ];
+    const l = computeLedger(events, noRate);
+    expect(taxYear(l, events, 2026, 12).remittances.map((r) => r.eventId)).toEqual(['D']);
+    expect(taxYear(l, events, 2026).remittances.map((r) => r.eventId)).toEqual(['N', 'D']);
+  });
 });

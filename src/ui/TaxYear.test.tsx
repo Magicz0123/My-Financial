@@ -47,7 +47,7 @@ describe('TaxYear', () => {
     const bytes = await readBytes(blobs[0]);
     expect([...bytes.slice(0, 3)]).toEqual([0xef, 0xbb, 0xbf]);
     const text = new TextDecoder().decode(bytes.slice(3));
-    expect(text.startsWith('หัวข้อ,รายการ,วันที่,รายละเอียด,จำนวน (บาท),สถานะ\r\n')).toBe(true);
+    expect(text.split('\r\n')[1] === ('หัวข้อ,รายการ,วันที่,รายละเอียด,จำนวน (บาท),สถานะ')).toBe(true);
     expect(text).toContain('ปันผลหุ้นไทย');
   });
 
@@ -111,4 +111,21 @@ describe('TaxYear', () => {
     const text = new TextDecoder().decode((await readBytes(blobs[0])).slice(3));
     expect(text).toContain(',100.005,');
   });
+
+describe('TaxYear csv incomplete', () => {
+  it('unknown THB amount is an empty cell flagged ไม่ครบ, with the exclusion note', async () => {
+    stockEvents.value = [ev({ id: 'd1', kind: 'dividend', market: 'US', symbol: 'NASDAQ:AAPL', gross: '10', wht: '1.5' })];
+    const { getByText } = render(<TaxYear />);
+    fireEvent.click(getByText('ส่งออก CSV'));
+    const lines = new TextDecoder().decode((await readBytes(blobs[0])).slice(3)).split('\r\n');
+    expect(lines[0]).toContain('ยอดรวมที่ไม่ครบไม่รวมรายการที่ไม่ทราบค่า');
+    expect(lines).toContain('ปันผลหุ้นต่างประเทศ (รวม),NASDAQ:AAPL,2026-12-10,ก่อนหัก  / ภาษีหัก ณ ที่จ่าย ,,ไม่ครบ');
+  });
+  it('month mode notes that caps are yearly', async () => {
+    const { getByText, getByLabelText } = render(<TaxYear />);
+    fireEvent.change(getByLabelText('เดือน'), { target: { value: '12' } });
+    fireEvent.click(getByText('ส่งออก CSV'));
+    expect(new TextDecoder().decode((await readBytes(blobs[0])).slice(3))).toContain('เพดานเป็นของทั้งปี');
+  });
+});
 });

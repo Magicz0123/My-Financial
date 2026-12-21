@@ -70,4 +70,10 @@ describe('deductionsYear', () => {
     const neg = deductionsYear([tx({ kind: 'refund', categoryId: 'don', amount: 70 })], cats, {}, 2026);
     expect(neg).toEqual([{ type: 'donation', total: -70 }]);
   });
+
+  it('month filter counts only that month', () => {
+    const txs = [tx({ categoryId: 'ins', amount: 300, date: '2026-11-30' }), tx({ categoryId: 'ins', amount: 500, date: '2026-12-01' })];
+    expect(deductionsYear(txs, cats, {}, 2026, 12)).toEqual([{ type: 'life_insurance', total: 500 }]);
+    expect(deductionsYear(txs, cats, {}, 2026)).toEqual([{ type: 'life_insurance', total: 800 }]);
+  });
 });

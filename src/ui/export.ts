@@ -40,7 +40,7 @@ type Ded = { type: string; total: Satang; cap?: Satang };
 
 /** แถวสำหรับ CSV ของหน้าภาษี (หัวตารางภาษาไทย) */
 export function taxCsvRows(ty: TaxYear, deds: Ded[], dateOf: (eventId: string) => string): Cell[][] {
-  const rows: Cell[][] = [[...strings.tx2CsvHead]];
+  const rows: Cell[][] = [[t('tx2CsvNote')], [...strings.tx2CsvHead]];
   const inc = (b: boolean) => (b ? t('tx2Incomplete') : '');
   const total = (sec: string, v: Q | null, incomplete: boolean) => rows.push([sec, t('tx2CsvTotal'), '', '', exactCell(v), inc(incomplete)]);
   const div = (sec: string, b: TaxYear['dividendsUS']) => {
@@ -71,5 +71,6 @@ export function taxCsvRows(ty: TaxYear, deds: Ded[], dateOf: (eventId: string) =
   for (const d of deds) {
     rows.push([t('tx2DedTitle'), strings.tx2Types[d.type] ?? d.type, '', d.cap === undefined ? t('tx2DedNoCap') : t('tx2CsvCap', satangCell(d.cap)), satangCell(d.total), '']);
   }
+  if (ty.month !== undefined) rows.push([t('tx2DedCapYear')]);
   return rows;
 }
