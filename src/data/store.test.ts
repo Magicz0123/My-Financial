@@ -63,6 +63,20 @@ describe('store', () => {
     expect(S.state.value!.wallets).toHaveLength(1);
   });
 
+  it('discardLocal clears queued leftover transfers (regenerated deterministically)', async () => {
+    await S.save('pending', { id: 'p1', key: 'leftover_week:2026-12-14', reason: 'leftover_week', toWalletId: 'w-s', amount: 500, status: 'pending', createdAt: '2026-12-21T00:00:00Z' });
+    await S.discardLocal();
+    expect(S.state.value!.pending).toEqual([]);
+    expect(S.outboxCount.value).toBe(0);
+  });
+
+  it('discardLocal still refuses a queued savings15 transfer', async () => {
+    await S.save('pending', { id: 'p2', key: 'savings15:tx1', reason: 'savings15', toWalletId: 'w-s', amount: 500, status: 'pending', createdAt: '2026-12-21T00:00:00Z' });
+    await expect(S.discardLocal()).rejects.toThrow('unsynced data present');
+    expect(S.state.value!.pending).toHaveLength(1);
+    expect(S.outboxCount.value).toBe(1);
+  });
+
   it('save offline queues and updates state immediately', async () => {
     await S.save('friends', friend('f1'));
     expect(S.state.value!.friends.map((f) => f.id)).toEqual(['f1']);

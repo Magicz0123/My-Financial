@@ -66,8 +66,11 @@ export function Setup() {
       try { data = (await callApi('pull')).data; } catch { restore(); setError(t('errConnect')); return; }
       if (Object.keys(data?.settings ?? {}).length > 0 || (data?.wallets ?? []).length > 0) {
         await discardLocal(); // ทิ้งเศษจากความพยายามก่อนหน้า ไม่ให้ถูกส่งทับของเดิม
-        await sync(); // มีข้อมูลเดิม: ใช้ของเดิม ไม่เขียนทับ
+        // มีข้อมูลเดิม: คง config ไว้ (ตัดสินแล้ว) แล้วส่งต่อให้ sync เบื้องหลัง ไม่เขียนทับ และไม่ restore แม้ sync ล้ม
+        localStorage.setItem('fin.apiUrl', apiUrl.trim());
+        localStorage.setItem('fin.token', token.trim());
         configVersion.value += 1;
+        void sync().catch(() => {});
         return;
       }
       restore();

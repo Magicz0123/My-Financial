@@ -224,6 +224,18 @@ describe('Setup', () => {
     expect((fetch as any).mock.calls.map((c: any) => JSON.parse(c[1].body).action)).not.toContain('upsert');
   });
 
+  it('adopt path keeps config even if sync throws', async () => {
+    stubServer({ ok: true, data: { ...emptyPull.data, settings: { startDate: '2026-01-05', weeklyCeiling: 99900 } } });
+    const spy = vi.spyOn(store, 'sync').mockImplementation(async () => { throw new Error('boom'); });
+    const q = render(<Home />);
+    fillValid(q); submit(q);
+    await waitFor(() => expect(q.queryByLabelText('โทเคน')).toBeNull());
+    expect(q.queryByRole('alert')).toBeNull();
+    expect(localStorage.getItem('fin.apiUrl')).toBe('https://x.test/exec');
+    expect(localStorage.getItem('fin.token')).toBe('secret');
+    spy.mockRestore();
+  });
+
   it('unreachable server blocks setup without saving config', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => { throw new TypeError('network'); }));
     const q = render(<Home />);

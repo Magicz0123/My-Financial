@@ -195,7 +195,10 @@ async function loadStateOnly() {
 export async function discardLocal(): Promise<void> {
   const d = await db();
   const queued: OutboxEntry[] = await d.getAll('outbox');
-  if (queued.some((e) => e.table !== 'wallets' && e.table !== 'settings' && e.table !== 'overrides')) throw new Error('unsynced data present');
+  // leftover_* ถูกสร้างซ้ำได้แน่นอนโดย runDueTransfers จึงทิ้งได้; savings15/extra_rest สร้างตอนบันทึกรายรับเท่านั้น ห้ามทิ้ง
+  const discardable = (e: OutboxEntry) => e.table === 'wallets' || e.table === 'settings' || e.table === 'overrides'
+    || (e.table === 'pending' && typeof e.row?.key === 'string' && e.row.key.startsWith('leftover_'));
+  if (!queued.every(discardable)) throw new Error('unsynced data present');
   const tx = d.transaction([...TABLES, ...KV, 'outbox'], 'readwrite');
   for (const n of [...TABLES, ...KV, 'outbox']) await tx.objectStore(n).clear();
   await tx.done;
