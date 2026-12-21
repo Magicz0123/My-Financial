@@ -5,7 +5,9 @@ export function getConfig(): { apiUrl: string; token: string } | null {
   return apiUrl && token ? { apiUrl, token } : null;
 }
 
-export async function callApi(action: 'pull' | 'upsert', body: object = {}): Promise<any> {
+export type ApiAction = 'pull' | 'upsert' | 'prices' | 'readSlips';
+
+export async function callApi(action: ApiAction, body: object = {}): Promise<any> {
   const cfg = getConfig();
   if (!cfg) throw new Error('not_configured');
   const res = await fetch(cfg.apiUrl, {

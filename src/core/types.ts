@@ -1,5 +1,5 @@
 export type Satang = number; export type DateStr = string; // 'YYYY-MM-DD' เวลาไทย
-export type WalletType = 'cash'|'bank'|'ewallet'; export type WalletRole = 'normal'|'savings'|'extra';
+export type WalletType = 'cash'|'bank'|'ewallet'; export type WalletRole = 'normal'|'savings'|'extra'|'investment';
 export interface Wallet { id: string; name: string; type: WalletType; role: WalletRole; bank?: string; accountHints?: string; openingBalance: Satang; archived?: boolean }
 export interface Category { id: string; name: string; parentId?: string; emoji: string; color: string; kind: 'expense'|'income'; archived?: boolean; deductionType?: string }
 export type TxKind = 'expense'|'friend_paid'|'bill'|'income'|'transfer'|'settle_in'|'settle_out'|'savings_spend'|'extra_spend'|'topup'|'refund'|'adjust';

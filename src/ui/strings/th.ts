@@ -113,7 +113,7 @@ export const th = {
   walletsTitle: 'กระเป๋า',
   walletSpendable: (v: string) => `ใช้ได้รวม ${v}`,
   wlTypes: { cash: 'เงินสด', bank: 'ธนาคาร', ewallet: 'อีวอลเล็ต' },
-  wlRoles: { normal: 'ใช้จ่ายทั่วไป', savings: 'เงินออม', extra: 'รายได้พิเศษ' },
+  wlRoles: { normal: 'ใช้จ่ายทั่วไป', savings: 'เงินออม', extra: 'รายได้พิเศษ', investment: 'ลงทุน' },
   walletNegative: (v: string) => `ติดลบ ${v}`,
   walletNoWallets: 'ยังไม่มีกระเป๋า',
   walletReconcile: 'ปรับยอดให้ตรงจริง',
@@ -320,4 +320,12 @@ export const th = {
   stStart: 'วันเริ่มใช้งาน',
   stStartWarn: 'ถ้าเลื่อนวันเริ่มไปข้างหน้า รายการที่จดไว้ก่อนวันใหม่จะไม่นับในงบอีกต่อไป (ยังอยู่ในรายการและยอดกระเป๋าตามเดิม)',
   stSaveStart: 'บันทึกวันเริ่ม',
+
+  // หุ้น (ชั้นข้อมูล)
+  skNoInvestmentWallet: 'ยังไม่มีกระเป๋าประเภท "ลงทุน" — เพิ่มที่หน้ากระเป๋าก่อน แล้วค่อยยืนยันรายการฝาก/ถอน',
+  skNoBankWallet: 'เลือกบัญชีธนาคารที่โอนเข้า/ออกก่อน',
+  skBadAmount: 'ยอดเงินบาทของรายการนี้ไม่ถูกต้อง',
+  skAiNotConfigured: 'ยังไม่ได้ตั้งค่า Gemini API key ใน Apps Script จึงอ่านสลิปไม่ได้',
+  skSlipsBusy: 'ระบบไม่ว่าง อ่านสลิปได้ไม่ครบ ลองอัปโหลดอีกครั้ง (รูปที่อ่านแล้วจะไม่ซ้ำ)',
+  skSlipsFailed: 'อัปโหลดสลิปไม่สำเร็จ ลองอีกครั้ง',
 };

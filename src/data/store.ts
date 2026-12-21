@@ -1,18 +1,27 @@
 import { signal } from '@preact/signals';
 import { openDB, type IDBPDatabase } from 'idb';
 import type { AppState, Satang, Settings, Tx } from '../core/types';
+import type { InboxItem, StockEvent } from '../stocks/types';
 import { dueLeftoverTransfers } from '../core/cycles';
 import { pendingForIncome } from '../core/savings';
 import { bkkDate } from '../core/time';
 import { callApi } from './api';
 
-type Table = keyof Omit<AppState, 'settings' | 'overrides'>;
-const TABLES: Table[] = ['wallets', 'categories', 'txs', 'friends', 'bills', 'pending'];
+type CoreTable = keyof Omit<AppState, 'settings' | 'overrides'>;
+const CORE_TABLES: CoreTable[] = ['wallets', 'categories', 'txs', 'friends', 'bills', 'pending'];
+/** ตารางหุ้น (เฟส 2): sync แบบเดียวกับตารางเฟส 1 แต่เก็บใน signal แยก ไม่อยู่ใน AppState */
+const STOCK_TABLES = ['stock_events', 'stock_inbox'] as const;
+type StockTable = (typeof STOCK_TABLES)[number];
+export type Table = CoreTable | StockTable;
+const TABLES: Table[] = [...CORE_TABLES, ...STOCK_TABLES];
+const isStock = (t: string): t is StockTable => (STOCK_TABLES as readonly string[]).includes(t);
 const KV = ['settings', 'overrides'] as const;
 type OutTable = Table | (typeof KV)[number];
 interface OutboxEntry { k: string; table: OutTable; row: any; seq: number }
 
 export const state = signal<AppState | null>(null);
+export const stockEvents = signal<StockEvent[]>([]);
+export const stockInbox = signal<InboxItem[]>([]);
 export const outboxCount = signal(0);
 export const online = signal(typeof navigator === 'undefined' ? true : navigator.onLine !== false);
 /** ข้อผิดพลาดของการ sync ครั้งล่าสุด (null = ปกติ) เช่น 'unauthorized' | 'busy' | 'network' */
@@ -24,13 +33,16 @@ const DEFAULT_SETTINGS: Settings = {
   startDate: '', weeklyCeiling: 0, expectedSalary: 0, savingsWalletId: 'w-savings', extraWalletId: 'w-extra',
 };
 
+/** v1 = เฟส 1, v2 = เพิ่ม stock_events/stock_inbox. upgrade สร้างเฉพาะ store ที่ยังไม่มี — ไม่ลบ/ล้าง store เดิมเด็ดขาด */
+const DB_VERSION = 2;
 let dbp: Promise<IDBPDatabase> | null = null;
 function db(): Promise<IDBPDatabase> {
-  return (dbp ??= openDB('fin', 1, {
+  return (dbp ??= openDB('fin', DB_VERSION, {
     upgrade(d) {
-      for (const t of TABLES) d.createObjectStore(t, { keyPath: 'id' });
-      for (const t of KV) d.createObjectStore(t, { keyPath: 'key' });
-      d.createObjectStore('outbox', { keyPath: 'k' });
+      const ensure = (name: string, keyPath: string) => { if (!d.objectStoreNames.contains(name)) d.createObjectStore(name, { keyPath }); };
+      for (const t of TABLES) ensure(t, 'id');
+      for (const t of KV) ensure(t, 'key');
+      ensure('outbox', 'k');
     },
   }));
 }
@@ -58,7 +70,14 @@ export async function loadLocal(): Promise<void> {
   // ไม่สร้าง "รอโอน" ยอดเหลือตอนโหลด: ข้อมูลในเครื่องอาจเก่า (อีกเครื่องอาจสร้าง/โอนไปแล้ว) — ทำหลัง pull สำเร็จเท่านั้น
 }
 
+function upsertById<T extends { id: string }>(list: T[], row: T): T[] {
+  const i = list.findIndex((x) => x.id === row.id);
+  return i >= 0 ? list.map((x, j) => (j === i ? row : x)) : [...list, row];
+}
+
 function applyToState(table: OutTable, row: any) {
+  if (table === 'stock_events') { stockEvents.value = upsertById(stockEvents.value, row); return; }
+  if (table === 'stock_inbox') { stockInbox.value = upsertById(stockInbox.value, row); return; }
   const s = state.value ?? emptyState();
   if (table === 'settings') state.value = { ...s, settings: { ...s.settings, [row.key]: row.value } };
   else if (table === 'overrides') {
@@ -66,11 +85,25 @@ function applyToState(table: OutTable, row: any) {
     if (row.value == null) delete o[row.key]; else o[row.key] = row.value;
     state.value = { ...s, overrides: o };
   } else {
-    const list = s[table] as { id: string }[];
-    const i = list.findIndex((x) => x.id === row.id);
-    const next = i >= 0 ? list.map((x, j) => (j === i ? row : x)) : [...list, row];
-    state.value = { ...s, [table]: next };
+    state.value = { ...s, [table]: upsertById(s[table] as { id: string }[], row) };
   }
+}
+
+/**
+ * แถวที่เซิร์ฟเวอร์เขียนเองแล้ว (เช่น stock_inbox จาก readSlips): เก็บลงเครื่องโดยไม่เข้าคิวส่ง
+ * ถ้าแถวนั้นมีการแก้ในเครื่องที่ยังไม่ส่ง ให้คงของในเครื่องไว้
+ */
+export async function putFromServer(table: StockTable, rows: { id: string }[]): Promise<void> {
+  const d = await db();
+  const tx = d.transaction([table, 'outbox'], 'readwrite');
+  const kept: { id: string }[] = [];
+  for (const r of rows) {
+    if (await tx.objectStore('outbox').get(`${table}:${r.id}`)) continue;
+    await tx.objectStore(table).put(r);
+    kept.push(r);
+  }
+  await tx.done;
+  for (const r of kept) applyToState(table, r);
 }
 
 async function enqueue(table: OutTable, row: any, key: string) {
@@ -164,7 +197,12 @@ async function applyPull(data: any): Promise<boolean> {
   let queuedStart = false;
   const d = await db();
   const tx = d.transaction([...TABLES, ...KV, 'outbox'], 'readwrite');
-  for (const t of TABLES) { await tx.objectStore(t).clear(); for (const r of data[t] ?? []) await tx.objectStore(t).put(r); }
+  for (const t of TABLES) {
+    // backend เก่าที่ยังไม่ส่งตารางหุ้นมา: คงข้อมูลหุ้นในเครื่องไว้ ไม่ล้าง
+    if (isStock(t) && !Array.isArray(data[t])) continue;
+    await tx.objectStore(t).clear();
+    for (const r of data[t] ?? []) await tx.objectStore(t).put(r);
+  }
   const localStart = await tx.objectStore('settings').get('startDate');
   await tx.objectStore('settings').clear();
   if (localStart && data.settings?.startDate === undefined) {
@@ -190,10 +228,12 @@ async function applyPull(data: any): Promise<boolean> {
 async function loadStateOnly() {
   const d = await db();
   const s = emptyState();
-  for (const t of TABLES) (s as any)[t] = await d.getAll(t);
+  for (const t of CORE_TABLES) (s as any)[t] = await d.getAll(t);
   for (const r of await d.getAll('settings')) (s.settings as any)[r.key] = r.value;
   for (const r of await d.getAll('overrides')) s.overrides[r.key] = r.value;
   state.value = s;
+  stockEvents.value = await d.getAll('stock_events');
+  stockInbox.value = await d.getAll('stock_inbox');
 }
 
 /** ล้างข้อมูลในเครื่องทั้งหมดรวมคิวส่ง — ใช้เฉพาะหน้าตั้งค่าครั้งแรก (ยังไม่มี config จึงไม่มีข้อมูลจริงให้เสีย) เพื่อทิ้งเศษจากความพยายามที่ล้มเหลว */
@@ -201,6 +241,7 @@ export async function discardLocal(): Promise<void> {
   const d = await db();
   const queued: OutboxEntry[] = await d.getAll('outbox');
   // leftover_* ถูกสร้างซ้ำได้แน่นอนโดย runDueTransfers จึงทิ้งได้; savings15/extra_rest สร้างตอนบันทึกรายรับเท่านั้น ห้ามทิ้ง
+  // แถวหุ้น (stock_events/stock_inbox) เป็นข้อมูลจริงของผู้ใช้เสมอ: ไม่อยู่ในรายการทิ้งได้ จึงปฏิเสธ
   const discardable = (e: OutboxEntry) => e.table === 'wallets' || e.table === 'settings' || e.table === 'overrides'
     || (e.table === 'pending' && typeof e.row?.key === 'string' && e.row.key.startsWith('leftover_'));
   if (!queued.every(discardable)) throw new Error('unsynced data present');

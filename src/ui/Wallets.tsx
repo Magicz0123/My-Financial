@@ -123,7 +123,7 @@ export function Wallets() {
       </label>
       <label class="field">{t('walletRole')}
         <select value={role} onChange={(e) => setRole((e.currentTarget as HTMLSelectElement).value as WalletRole)}>
-          {(['normal', 'savings', 'extra'] as WalletRole[]).map((k) => <option key={k} value={k}>{strings.wlRoles[k]}</option>)}
+          {(['normal', 'savings', 'extra', 'investment'] as WalletRole[]).map((k) => <option key={k} value={k}>{strings.wlRoles[k]}</option>)}
         </select>
       </label>
       {field(t('walletBank'), bank, setBank)}

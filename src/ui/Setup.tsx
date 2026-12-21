@@ -155,7 +155,7 @@ export function Setup() {
               </label>
               <label class="field">{t('walletRole')}
                 <select value={r.role} onChange={(e) => patch(r.key, { role: (e.target as HTMLSelectElement).value as WalletRole })}>
-                  {(Object.keys(strings.walletRoles) as WalletRole[]).map((k) => <option value={k} key={k}>{strings.walletRoles[k]}</option>)}
+                  {(Object.keys(strings.walletRoles) as (keyof typeof strings.walletRoles)[]).map((k) => <option value={k} key={k}>{strings.walletRoles[k]}</option>)}
                 </select>
               </label>
               <label class="field">{t('walletOpening')}
