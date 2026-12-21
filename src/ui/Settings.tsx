@@ -5,6 +5,9 @@ import { weekRows } from '../core/week';
 import { getConfig } from '../data/api';
 import { saveOverride, saveSetting, state, sync, syncError } from '../data/store';
 import { t } from './strings';
+import { THEMES, applyTheme, loadTheme, type ThemeId } from './theme';
+
+const THEME_LABEL = { wheat: 'themeWheat', mist: 'themeMist', night: 'themeNight', lavender: 'themeLavender', green: 'themeGreen' } as const;
 
 const bahtText = (v: number) => String(v / 100).replace(/\.(\d)$/, '.$10');
 
@@ -22,6 +25,7 @@ export function Settings() {
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<Record<string, string>>({});
   const [syncMsg, setSyncMsg] = useState('');
+  const [theme, setTheme] = useState<ThemeId>(loadTheme);
 
   if (!s) return <main class="page"><p class="muted">{t('loading')}</p></main>;
 
@@ -98,6 +102,20 @@ export function Settings() {
         <h1 class="title">{t('stTitle')}</h1>
         <a class="btn-quiet" href="#/" aria-label={t('stClose')}>✕</a>
       </div>
+
+      <section class="qa-panel" aria-labelledby="st-theme">
+        <h2 id="st-theme" class="section-title">{t('stTheme')}</h2>
+        <p class="muted small">{t('stThemeHint')}</p>
+        <div class="theme-opts" role="radiogroup" aria-labelledby="st-theme">
+          {THEMES.map((th) => (
+            <label class="theme-opt" key={th.id}>
+              <input type="radio" name="theme" value={th.id} checked={theme === th.id} onChange={() => { setTheme(th.id); applyTheme(th.id); }} />
+              <span class="theme-sw" aria-hidden="true"><i style={{ background: th.bg }} /><i style={{ background: th.surface }} /><i style={{ background: th.accent }} /></span>
+              <span>{t(THEME_LABEL[th.id])}</span>
+            </label>
+          ))}
+        </div>
+      </section>
 
       <section class="qa-panel" aria-labelledby="st-budget">
         <h2 id="st-budget" class="section-title">{t('stBudget')}</h2>

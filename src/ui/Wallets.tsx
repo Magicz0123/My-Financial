@@ -2,11 +2,11 @@ import { useRef, useState } from 'preact/hooks';
 import { formatBaht, parseBaht } from '../core/money';
 import { bkkDate } from '../core/time';
 import type { Wallet, WalletRole, WalletType } from '../core/types';
-import { makeAdjustment, walletBalance } from '../core/wallets';
+import { makeAdjustment, removalBlock, spendableTotal, walletBalance, walletInUse } from '../core/wallets';
 import { newId, save, saveSetting, saveTx, state } from '../data/store';
 import { strings, t } from './strings';
 
-type Panel = { kind: 'reconcile' | 'topup' | 'edit'; id: string } | { kind: 'add' } | null;
+type Panel = { kind: 'reconcile' | 'topup' | 'edit' | 'remove'; id: string } | { kind: 'add' } | null;
 const bahtText = (s: number) => String(s / 100).replace(/\.(\d)$/, '.$10');
 
 export function Wallets() {
@@ -20,6 +20,7 @@ export function Wallets() {
   const [role, setRole] = useState<WalletRole>('normal');
   const [bank, setBank] = useState('');
   const [hints, setHints] = useState('');
+  const [ack, setAck] = useState(false);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState('');
   const [error, setError] = useState('');
@@ -27,11 +28,12 @@ export function Wallets() {
   if (!s) return <main class="page"><p class="muted">{t('loading')}</p></main>;
   const wallets = s.wallets.filter((w) => !w.archived);
   const normals = wallets.filter((w) => w.role === 'normal');
-  // ไม่ใช้ spendableTotal ของ core เพราะนับกระเป๋าที่เก็บแล้วด้วย
-  const spendable = normals.reduce((sum, w) => sum + walletBalance(s, w.id), 0);
+  const spendable = spendableTotal(s);
+  // เก็บไว้ที่มีประวัติเท่านั้น; กระเป๋าที่ "ลบ" (เก็บ + ไม่มีอะไรอ้างถึง) ไม่แสดง
+  const archivedList = s.wallets.filter((w) => w.archived && walletInUse(s, w.id));
 
   const open = (p: Panel, init: { text?: string; w?: Wallet } = {}) => {
-    setPanel(p); setMsg(''); setError(''); setText(init.text ?? '');
+    setPanel(p); setAck(false); setMsg(''); setError(''); setText(init.text ?? '');
     setName(init.w?.name ?? ''); setWtype(init.w?.type ?? 'bank'); setRole(init.w?.role ?? 'normal'); setBank(init.w?.bank ?? ''); setHints(init.w?.accountHints ?? '');
     setToId(normals[0]?.id ?? '');
   };
@@ -64,6 +66,17 @@ export function Wallets() {
       await saveTx({ id: newId(), createdAt: new Date().toISOString(), date: bkkDate(new Date()), kind: 'topup', amount, walletId: w.id, toWalletId: dest });
       setPanel(null);
     });
+  };
+
+  const removeWallet = (w: Wallet) => run(async () => {
+    await save('wallets', { ...w, archived: true });
+    setPanel(null);
+  });
+  const restoreWallet = (w: Wallet) => run(async () => { await save('wallets', { ...w, archived: false }); });
+  // แตะยืนยันครั้งแรกเมื่อยังมีเงินในกระเป๋า → เตือนแล้วต้องแตะซ้ำ
+  const confirmRemove = (w: Wallet, bal: number) => {
+    if (bal !== 0 && !ack) { setAck(true); return; }
+    return removeWallet(w);
   };
 
   const isMain = (w: Wallet) => (w.role === 'savings' && s.settings.savingsWalletId === w.id) || (w.role === 'extra' && s.settings.extraWalletId === w.id);
@@ -151,6 +164,7 @@ export function Wallets() {
                   {w.role === 'extra' && <button type="button" class="btn-quiet" onClick={() => open({ kind: 'topup', id: w.id })}>{t('walletTopup')}</button>}
                   {(w.role === 'savings' || w.role === 'extra') && !isMain(w) && <button type="button" class="btn-quiet" disabled={busy} onClick={() => makeMain(w)}>{t('wlMakeMain')}</button>}
                   <button type="button" class="btn-quiet" onClick={() => open({ kind: 'edit', id: w.id }, { w, text: bahtText(w.openingBalance) })}>{t('walletEdit')}</button>
+                  <button type="button" class="btn-quiet" onClick={() => open({ kind: 'remove', id: w.id })}>{walletInUse(s, w.id) ? t('wlArchive') : t('wlDelete')}</button>
                 </div>
               )}
               {here === 'reconcile' && (
@@ -175,6 +189,27 @@ export function Wallets() {
                 </section>
               )}
               {here === 'edit' && walletForm(w)}
+              {here === 'remove' && (() => {
+                const block = removalBlock(s, w.id);
+                const used = walletInUse(s, w.id);
+                if (block) return (
+                  <section class="qa-panel">
+                    <p class="muted small" role="status">{block === 'main' ? t('wlMainLock') : t('wlLastNormal')}</p>
+                    <button type="button" class="btn-quiet" onClick={() => setPanel(null)}>{t('walletCancel')}</button>
+                  </section>
+                );
+                return (
+                  <section class="qa-panel">
+                    <p class="small">{used ? t('wlArchiveAsk', w.name) : t('wlDeleteAsk', w.name)}</p>
+                    {bal !== 0 && <p class="error small" role="status">{t('wlBalanceWarn', formatBaht(bal))}</p>}
+                    {error && <p class="error" role="alert">{error}</p>}
+                    <button type="button" class="btn" disabled={busy} onClick={() => confirmRemove(w, bal)}>
+                      {ack ? t('wlTapAgain') : used ? t('wlConfirmArchive') : t('wlConfirmDelete')}
+                    </button>
+                    <button type="button" class="btn-quiet" onClick={() => setPanel(null)}>{t('walletCancel')}</button>
+                  </section>
+                );
+              })()}
             </div>
           );
         })}
@@ -182,6 +217,24 @@ export function Wallets() {
 
       {panel?.kind === 'add' ? walletForm() : (
         <button type="button" class="btn-quiet" onClick={() => open({ kind: 'add' }, { text: '' })}>{t('wlAdd')}</button>
+      )}
+      {archivedList.length > 0 && (
+        <details class="archived-wallets">
+          <summary>{t('wlArchivedTitle')}</summary>
+          <div class="rows">
+            {archivedList.map((w) => (
+              <div key={w.id} class="wallet-row">
+                <div class="row">
+                  <span><strong>{w.name}</strong><span class="muted small"> · {strings.wlRoles[w.role]}</span></span>
+                  <span>{formatBaht(walletBalance(s, w.id))}</span>
+                </div>
+                <div class="qa-chips">
+                  <button type="button" class="btn-quiet" disabled={busy} onClick={() => restoreWallet(w)}>{t('wlRestore')}</button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </details>
       )}
       <p><a class="btn-quiet" href="#/">{t('backHome')}</a></p>
     </main>
