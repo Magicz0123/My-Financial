@@ -13,9 +13,9 @@ import { strings, t } from './strings';
 function FieldStrip() {
   return (
     <svg class="field-strip" viewBox="0 0 320 48" preserveAspectRatio="none" aria-hidden="true" focusable="false">
-      <path d="M0 14 C40 4 80 24 120 14 S200 4 240 14 S300 22 320 12 V48 H0Z" fill="#EADBB8" />
-      <path d="M0 24 C40 14 80 34 120 24 S200 14 240 24 S300 32 320 22 V48 H0Z" fill="#D8C08A" />
-      <path d="M0 34 C40 24 80 44 120 34 S200 24 240 34 S300 42 320 32 V48 H0Z" fill="#2F5E43" fill-opacity="0.85" />
+      <path d="M0 14 C40 4 80 24 120 14 S200 4 240 14 S300 22 320 12 V48 H0Z" style={{ fill: 'var(--strip-1)' }} />
+      <path d="M0 24 C40 14 80 34 120 24 S200 14 240 24 S300 32 320 22 V48 H0Z" style={{ fill: 'var(--strip-2)' }} />
+      <path d="M0 34 C40 24 80 44 120 34 S200 24 240 34 S300 42 320 32 V48 H0Z" style={{ fill: 'var(--strip-3)' }} fill-opacity="0.85" />
     </svg>
   );
 }

@@ -144,4 +144,18 @@ describe('Settings', () => {
     fireEvent.click(getByText('ซิงก์ตอนนี้'));
     await findByText(/ซิงก์ไม่สำเร็จ \(unauthorized\)/);
   });
+
+  it('theme picker: radios, selecting applies dataset + storage + theme-color', () => {
+    document.head.innerHTML = '<meta name="theme-color" content="#F5EEDF">';
+    delete document.documentElement.dataset.theme;
+    const { getByRole, getByLabelText } = render(<Settings />);
+    const group = getByRole('radiogroup', { name: 'ธีม' });
+    expect(group.querySelectorAll('input[type="radio"]')).toHaveLength(5);
+    expect((getByLabelText('ป่าและทุ่งข้าวสาลี') as HTMLInputElement).checked).toBe(true);
+    fireEvent.click(getByLabelText('กลางคืน'));
+    expect(document.documentElement.dataset.theme).toBe('night');
+    expect(localStorage.getItem('fin.theme')).toBe('night');
+    expect((document.querySelector('meta[name="theme-color"]') as HTMLMetaElement).content).toBe('#1F2326');
+    expect((getByLabelText('กลางคืน') as HTMLInputElement).checked).toBe(true);
+  });
 });
