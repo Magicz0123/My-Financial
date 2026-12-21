@@ -2,7 +2,7 @@ import { useRef, useState } from 'preact/hooks';
 import { formatBaht, parseBaht } from '../core/money';
 import { bkkDate } from '../core/time';
 import type { AppState, Tx } from '../core/types';
-import { newId, saveTx, state } from '../data/store';
+import { newId, save, saveTx, state } from '../data/store';
 import { EDITABLE_KINDS } from './QuickAdd';
 import { navigate } from './router';
 import { strings, t } from './strings';
@@ -42,12 +42,17 @@ export function Transactions() {
     if (last && last.date === x.date) last.items.push(x); else days.push({ date: x.date, items: [x] });
   }
   const wallets = s.wallets.filter((w) => !w.archived);
+  const shareOf = (x: Tx) => x.amount - (x.splits ?? []).reduce((a, p) => a + p.amount, 0); // ส่วนของเราเอง
+  const hasSplits = (x: Tx) => !!x.splits?.length;
+  // รอโอนที่ปิดแล้วแต่รายการโอนถูกลบ → ต้องเปิดกลับ (ใช้ซ้ำได้ถ้าครั้งแรกเขียนไม่สำเร็จ)
+  const deadIds = new Set(s.txs.filter((x) => x.deleted).map((x) => x.id));
+  const orphans = s.pending.filter((p) => p.status === 'done' && p.txId && deadIds.has(p.txId));
   const refundedOf = (id: string) => live.filter((x) => x.kind === 'refund' && x.refundOf === id).reduce((a, x) => a + x.amount, 0);
 
   const open = (x: Tx) => { setPanel(panel?.id === x.id ? null : { id: x.id, kind: 'actions' }); setMsg(''); setError(''); };
   const openRefund = (x: Tx) => {
     setPanel({ id: x.id, kind: 'refund' }); setMsg(''); setError('');
-    setText(bahtText(Math.max(x.amount - refundedOf(x.id), 0)));
+    setText(bahtText(Math.max(shareOf(x) - refundedOf(x.id), 0)));
     setWalletId(x.walletId && wallets.some((w) => w.id === x.walletId) ? x.walletId : (wallets.find((w) => w.role === 'normal') ?? wallets[0])?.id ?? '');
   };
 
@@ -59,7 +64,7 @@ export function Transactions() {
 
   const refund = (x: Tx) => {
     const amount = parseBaht(text);
-    const left = x.amount - refundedOf(x.id);
+    const left = shareOf(x) - refundedOf(x.id);
     if (amount === null) { setMsg(t('txBadAmount')); return; }
     if (amount > left) { setMsg(t('txRefundTooMuch', formatBaht(Math.max(left, 0)))); return; }
     if (!walletId || !wallets.some((w) => w.id === walletId)) { setMsg(t('txNoWallet')); return; }
@@ -73,10 +78,16 @@ export function Transactions() {
     });
   };
 
+  const reopen = async (ps: typeof orphans) => {
+    for (const p of ps) { const { txId: _drop, ...rest } = p; await save('pending', { ...rest, status: 'pending' as const }); }
+  };
   const remove = (x: Tx) => run(async () => {
+    const linked = s.pending.filter((p) => p.status === 'done' && p.txId === x.id);
     await saveTx({ ...x, deleted: true }); // ลบแบบ soft-delete ตามแบบของ store
     setPanel(null);
+    try { await reopen(linked); } catch { /* แบนเนอร์ orphans ด้านบนแจ้งและให้ลองใหม่ */ }
   });
+  const retryReopen = () => run(() => reopen(orphans));
 
   return (
     <main class="page">
@@ -84,6 +95,13 @@ export function Transactions() {
         <h1 class="title">{t('txTitle')}</h1>
         <a class="btn-quiet" href="#/" aria-label={t('txClose')}>✕</a>
       </div>
+      {orphans.length > 0 && (
+        <section class="qa-panel" role="alert">
+          <p class="error">{t('txPendingErr')}</p>
+          <button type="button" class="btn" disabled={busy} onClick={retryReopen}>{t('txReopenPending')}</button>
+        </section>
+      )}
+      {error && <p class="error" role="alert">{error}</p>}
       {days.length === 0 && <p class="muted">{t('txEmpty')}</p>}
       {days.map((d) => (
         <section key={d.date}>
@@ -110,6 +128,7 @@ export function Transactions() {
                   )}
                   {p?.kind === 'refund' && (
                     <section class="qa-panel">
+                      {hasSplits(x) && <p class="muted small">{t('txRefundShareNote')}</p>}
                       <label class="field">{t('txRefundAmount')}
                         <input type="text" inputMode="decimal" autoComplete="off" value={text} onInput={(e) => setText((e.currentTarget as HTMLInputElement).value)} />
                       </label>

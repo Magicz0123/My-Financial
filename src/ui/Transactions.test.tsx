@@ -125,4 +125,39 @@ describe('Transactions', () => {
     expect(queryByText('ร้านกาแฟ')).toBeNull();
     expect(state.value!.txs).toHaveLength(4);
   });
+
+  it('deleting the transfer behind a done pending reopens that pending and reverts balances', async () => {
+    state.value = {
+      ...baseState(),
+      txs: [{ id: 'pt-p1', createdAt: '2026-12-21T01:00:00Z', date: '2026-12-21', kind: 'transfer', amount: 45000, walletId: 'w1', toWalletId: 'w-s', merchant: 'โอนออม' }],
+      pending: [{ id: 'p1', key: 'savings15:x', reason: 'savings15', toWalletId: 'w-s', fromWalletId: 'w1', amount: 45000, status: 'done', txId: 'pt-p1', createdAt: '2026-12-20T01:00:00Z' }],
+    };
+    expect(walletBalance(state.value!, 'w-s')).toBe(45000);
+    const { getByText } = render(<Transactions />);
+    fireEvent.click(getByText('โอนออม'));
+    fireEvent.click(getByText('ลบ'));
+    fireEvent.click(getByText('ยืนยันลบรายการนี้'));
+    await waitFor(() => expect(state.value!.pending[0].status).toBe('pending'));
+    expect(state.value!.pending[0].txId).toBeUndefined();
+    expect(state.value!.txs[0].deleted).toBe(true);
+    expect(walletBalance(state.value!, 'w-s')).toBe(0);
+    expect(walletBalance(state.value!, 'w1')).toBe(500000);
+  });
+
+  it('refund of a split expense defaults to and is capped at own share', async () => {
+    state.value = {
+      ...baseState(),
+      friends: [{ id: 'f1', name: 'น้ำ', remindAfterDays: 3, remindEveryDays: 3 }, { id: 'f2', name: 'บอส', remindAfterDays: 3, remindEveryDays: 3 }],
+      txs: [{ id: 's1', createdAt: '2026-12-21T01:00:00Z', date: '2026-12-21', kind: 'expense', amount: 60000, walletId: 'w1', merchant: 'หมูกระทะ', splits: [{ friendId: 'f1', amount: 20000 }, { friendId: 'f2', amount: 20000 }] }],
+    };
+    const { getByText, getByLabelText, findByText } = render(<Transactions />);
+    fireEvent.click(getByText('หมูกระทะ'));
+    fireEvent.click(getByText('ร้านคืนเงิน'));
+    expect((getByLabelText('ยอดที่ร้านคืน (บาท)') as HTMLInputElement).value).toBe('200');
+    expect(getByText(/เฉพาะส่วนของเรา/)).toBeTruthy();
+    type(getByLabelText('ยอดที่ร้านคืน (บาท)'), '300');
+    fireEvent.click(getByText('บันทึกเงินคืน'));
+    await findByText(/คืนได้ไม่เกิน/);
+    expect(state.value!.txs.some((x) => x.kind === 'refund')).toBe(false);
+  });
 });
