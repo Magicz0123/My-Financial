@@ -1,7 +1,9 @@
 // Web app entry. Contract (POST, body sent as text/plain to avoid CORS preflight):
 //   {token, action:'pull'}                      -> {ok:true, data:{settings, overrides, wallets, categories, txs, friends, bills, pending}}
 //   {token, action:'upsert', table, rows:[...]} -> {ok:true, count}
-// Errors: {ok:false, error:'unauthorized'|'bad_request'|'busy'|'server_error'}
+//   {token, action:'prices', symbols, dates}    -> {ok:true, prices, usdThb, daily}      (Prices.js)
+//   {token, action:'readSlips', images}         -> {ok:true, items}                      (Gemini.js)
+// Errors: {ok:false, error:'unauthorized'|'bad_request'|'busy'|'server_error'|'ai_not_configured'}
 
 var LOCK_WAIT_MS = 10000;
 
@@ -33,6 +35,8 @@ function handle_(req) {
       lock.releaseLock();
     }
   }
+  if (req.action === 'prices') return pricesAction_(ss, req);
+  if (req.action === 'readSlips') return readSlipsAction_(ss, req);
   return { ok: false, error: 'bad_request' };
 }
 

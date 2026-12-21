@@ -1,0 +1,300 @@
+// @vitest-environment node
+import { describe, it, expect } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { createHash } from 'node:crypto';
+import vm from 'node:vm';
+
+const FILES = ['Repo.js', 'Code.js', 'Setup.js', 'Prices.js', 'Gemini.js'];
+const T = 'test-token-not-real';
+
+type Grid = unknown[][];
+type Resolver = (formula: string) => string | string[][];
+
+function makeSheet(name: string, resolver: () => Resolver, initialRows = 1000) {
+  const grid: Grid = [];
+  const formulas: Record<string, string> = {};
+  const dims = { maxRows: initialRows };
+  const counters = { setFormulas: 0 };
+  const display = () => {
+    const out: Record<string, string> = {};
+    for (const [k, f] of Object.entries(formulas)) {
+      const [r, c] = k.split(',').map(Number);
+      const res = resolver()(f);
+      if (typeof res === 'string') out[k] = res;
+      else res.forEach((row, i) => row.forEach((v, j) => (out[`${r + i},${c + j}`] = v)));
+    }
+    return out;
+  };
+  const sheet = {
+    name, grid, formulas, dims, counters,
+    getMaxRows: () => dims.maxRows,
+    insertRowsAfter(_a: number, n: number) { dims.maxRows += n; },
+    getLastRow: () => Math.max(grid.length, ...Object.keys(formulas).map((k) => Number(k.split(',')[0])), 0),
+    getDataRange: () => ({ getValues: () => (grid.length ? grid.map((r) => r.slice()) : [['']]) }),
+    getRange(r: number, c: number, nr: number, nc: number) {
+      const cells = <V,>(f: (rr: number, cc: number) => V): V[][] =>
+        Array.from({ length: nr }, (_, i) => Array.from({ length: nc }, (_, j) => f(r + i, c + j)));
+      return {
+        getValues: () => cells((rr, cc) => (grid[rr - 1] ?? [])[cc - 1] ?? ''),
+        getFormulas: () => cells((rr, cc) => formulas[`${rr},${cc}`] ?? ''),
+        getDisplayValues: () => { const d = display(); return cells((rr, cc) => d[`${rr},${cc}`] ?? ''); },
+        setFormulas(vals: string[][]) {
+          counters.setFormulas++;
+          if (r - 1 + vals.length > dims.maxRows) throw new Error('Range exceeds grid limits');
+          vals.forEach((row, i) => row.forEach((v, j) => { formulas[`${r + i},${c + j}`] = v; }));
+        },
+        setValues(vals: unknown[][]) {
+          if (r - 1 + vals.length > dims.maxRows) throw new Error('Range exceeds grid limits');
+          vals.forEach((row, i) => {
+            const target = (grid[r - 1 + i] = grid[r - 1 + i] ?? []);
+            row.forEach((v, j) => (target[c - 1 + j] = v));
+          });
+        },
+        setNumberFormat() {},
+      };
+    },
+  };
+  return sheet;
+}
+
+type Fetch = (url: string, opts: any) => { code: number; body: string } | Error;
+
+function load(opts: { props?: Record<string, string>; resolver?: Resolver; fetch?: Fetch; noStockTabs?: boolean } = {}) {
+  const sheets: Record<string, ReturnType<typeof makeSheet>> = {};
+  const props: Record<string, string> = { TOKEN: T, ...(opts.props ?? {}) };
+  const state = { resolver: opts.resolver ?? (() => ''), fetch: opts.fetch ?? (() => ({ code: 500, body: '' })) };
+  const fetchCalls: { url: string; opts: any }[] = [];
+  const ss = {
+    getSheetByName: (n: string) => sheets[n] ?? null,
+    insertSheet: (n: string) => (sheets[n] = makeSheet(n, () => state.resolver)),
+  };
+  let uuid = 0;
+  const sandbox: Record<string, unknown> = {
+    SpreadsheetApp: { getActiveSpreadsheet: () => ss, flush: () => {} },
+    PropertiesService: { getScriptProperties: () => ({ getProperty: (k: string) => props[k] ?? null, setProperty: (k: string, v: string) => void (props[k] = v) }) },
+    ContentService: { MimeType: { JSON: 'JSON' }, createTextOutput: (s: string) => ({ setMimeType() { return this; }, getContent: () => s }) },
+    LockService: { getScriptLock: () => ({ tryLock: () => true, releaseLock() {} }) },
+    UrlFetchApp: {
+      fetch(url: string, o: any) {
+        fetchCalls.push({ url, opts: o });
+        const r = state.fetch(url, o);
+        if (r instanceof Error) throw r;
+        return { getResponseCode: () => r.code, getContentText: () => r.body };
+      },
+    },
+    Utilities: {
+      DigestAlgorithm: { SHA_256: 'SHA_256' },
+      getUuid: () => `00000000-0000-4000-8000-${String(++uuid).padStart(12, '0')}`,
+      formatDate: (d: Date, _tz: string, fmt: string) => {
+        const t = new Date(d.getTime() + 7 * 3600 * 1000).toISOString();
+        return fmt === 'yyyy-MM' ? t.slice(0, 7) : t.slice(0, 10);
+      },
+      base64Decode: (s: string) => Array.from(Buffer.from(s, 'base64')).map((b) => (b > 127 ? b - 256 : b)),
+      computeDigest: (_a: string, bytes: number[]) =>
+        Array.from(createHash('sha256').update(Buffer.from(bytes.map((b) => b & 255))).digest()).map((b) => (b > 127 ? b - 256 : b)),
+    },
+    Logger: { log() {} },
+  };
+  const ctx = vm.createContext(sandbox);
+  for (const f of FILES) vm.runInContext(readFileSync(resolve(process.cwd(), 'apps-script', f), 'utf8'), ctx, { filename: f });
+  const run = (code: string) => vm.runInContext(code, ctx);
+  const call = (body: unknown) => JSON.parse((ctx as any).doPost({ postData: { contents: JSON.stringify(body) } }).getContent());
+  return { sheets, props, state, fetchCalls, run, call };
+}
+
+const b64 = (s: string) => Buffer.from(s).toString('base64');
+const sha = (s: string) => createHash('sha256').update(s).digest('hex');
+const img = (s: string) => ({ name: `${s}.jpg`, mime: 'image/jpeg', base64: b64(s) });
+const geminiOk = (draft: Record<string, unknown>) => ({
+  code: 200,
+  body: JSON.stringify({ candidates: [{ content: { parts: [{ text: JSON.stringify(draft) }] } }] }),
+});
+const BUY = { kind: 'buy', market: 'US', symbol: 'NASDAQ:AAPL', date: '2026-12-19', shares: '0.0153334', price: '186.52',
+  commission: '0.01', vat: '0', otherFee: '0', orderRef: 'ORD1' };
+const withAi = (extra: Record<string, unknown> = {}) => load({ props: { GEMINI_API_KEY: 'fake-key', ...extra }, fetch: () => geminiOk(BUY) });
+const events = (b: ReturnType<typeof load>) => b.sheets.stock_events.grid.slice(1).filter((r) => r && r.some((v) => v !== ''));
+
+describe('prices action', () => {
+  const resolver: Resolver = (f) => {
+    if (f.includes('"CURRENCY:USDTHB","price")')) return '34.5123';
+    if (f.includes('NASDAQ:AAPL')) return '189.5';
+    if (f.includes('NASDAQ:BAD')) return '#N/A';
+    if (f.includes('CURRENCY:USDTHB') && f.includes('DATE(2026,12,21)')) return [['Date', 'Close'], ['12/17/2026', '34.40'], ['12/18/2026', '34.4567']];
+    if (f.includes('CURRENCY:USDTHB') && f.includes('DATE(2026,12,20)')) return '#N/A';
+    return '';
+  };
+
+  it('returns null for #N/A instead of failing, strings for good values', () => {
+    const b = load({ resolver });
+    const r = b.call({ token: T, action: 'prices', symbols: ['NASDAQ:AAPL', 'NASDAQ:BAD'], dates: ['2026-12-21', '2026-12-20'] });
+    expect(r.ok).toBe(true);
+    expect(r.prices['NASDAQ:AAPL'].price).toBe('189.5');
+    expect(typeof r.prices['NASDAQ:AAPL'].at).toBe('string');
+    expect(r.prices['NASDAQ:BAD'].price).toBeNull();
+    expect(r.usdThb.now).toBe('34.5123');
+    expect(r.daily['2026-12-21']).toBe('34.4567'); // last row of the window
+    expect(r.daily['2026-12-20']).toBeNull();
+  });
+
+  it('only formulas live in the prices tab', () => {
+    const b = load({ resolver });
+    b.call({ token: T, action: 'prices', symbols: ['NASDAQ:AAPL'], dates: ['2026-12-21'] });
+    expect(b.sheets.prices.grid.flat().filter((v) => v !== '' && v !== undefined)).toEqual([]);
+    expect(Object.values(b.sheets.prices.formulas).every((f) => f.startsWith('=GOOGLEFINANCE('))).toBe(true);
+  });
+
+  it('cache: does not rewrite formulas already present', () => {
+    const b = load({ resolver });
+    const req = { token: T, action: 'prices', symbols: ['NASDAQ:AAPL'], dates: ['2026-12-21'] };
+    b.call(req);
+    const n = b.sheets.prices.counters.setFormulas;
+    const snap = JSON.stringify(b.sheets.prices.formulas);
+    expect(b.call(req).prices['NASDAQ:AAPL'].price).toBe('189.5');
+    expect(b.sheets.prices.counters.setFormulas).toBe(n);
+    b.call({ ...req, symbols: ['NASDAQ:AAPL', 'NASDAQ:BAD'] });
+    const f = b.sheets.prices.formulas;
+    expect(JSON.stringify(f)).not.toBe(snap);
+    for (const [k, v] of Object.entries(JSON.parse(snap))) expect(f[k]).toBe(v);
+  });
+
+  it('caps and validates input', () => {
+    const b = load({ resolver });
+    const syms = Array.from({ length: 51 }, (_, i) => `S${i}`);
+    const dates = Array.from({ length: 201 }, (_, i) => `2026-01-${String((i % 28) + 1).padStart(2, '0')}`);
+    expect(b.call({ token: T, action: 'prices', symbols: syms, dates: [] })).toEqual({ ok: false, error: 'bad_request' });
+    expect(b.call({ token: T, action: 'prices', symbols: [], dates })).toEqual({ ok: false, error: 'bad_request' });
+    expect(b.call({ token: T, action: 'prices', symbols: ['A")+X("'], dates: [] })).toEqual({ ok: false, error: 'bad_request' });
+    expect(b.call({ token: T, action: 'prices', symbols: [], dates: ['not-a-date'] })).toEqual({ ok: false, error: 'bad_request' });
+  });
+});
+
+describe('readSlips action', () => {
+  it('stores AI output only in stock_inbox, never in stock_events', () => {
+    const b = withAi();
+    b.run('setup()');
+    const r = b.call({ token: T, action: 'readSlips', images: [img('a')] });
+    expect(r.ok).toBe(true);
+    expect(r.items).toHaveLength(1);
+    expect(r.items[0].status).toBe('review');
+    expect(r.items[0].imageHash).toBe(sha('a'));
+    expect(r.items[0].draft).toMatchObject({ kind: 'buy', shares: '0.0153334', price: '186.52', symbol: 'NASDAQ:AAPL', orderRef: 'ORD1' });
+    expect(events(b)).toEqual([]);
+    const pulled = b.call({ token: T, action: 'pull' }).data;
+    expect(pulled.stock_events).toEqual([]);
+    expect(pulled.stock_inbox).toHaveLength(1);
+    expect(pulled.stock_inbox[0].draft.shares).toBe('0.0153334');
+    expect(pulled.stock_inbox[0].warnings).toEqual([]);
+  });
+
+  it('same image twice returns the existing inbox item without a new row or Gemini call', () => {
+    const b = withAi();
+    b.run('setup()');
+    const first = b.call({ token: T, action: 'readSlips', images: [img('a')] }).items[0];
+    const second = b.call({ token: T, action: 'readSlips', images: [img('a')] }).items[0];
+    expect(second.id).toBe(first.id);
+    expect(b.fetchCalls).toHaveLength(1);
+    expect(b.call({ token: T, action: 'pull' }).data.stock_inbox).toHaveLength(1);
+    const both = b.call({ token: T, action: 'readSlips', images: [img('b'), img('b')] });
+    expect(both.items[0].id).toBe(both.items[1].id);
+    expect(b.fetchCalls).toHaveLength(2);
+  });
+
+  it('a discarded item does not block re-reading the same image', () => {
+    const b = withAi();
+    b.run('setup()');
+    const first = b.call({ token: T, action: 'readSlips', images: [img('a')] }).items[0];
+    b.call({ token: T, action: 'upsert', table: 'stock_inbox', rows: [{ ...first, status: 'discarded' }] });
+    const again = b.call({ token: T, action: 'readSlips', images: [img('a')] }).items[0];
+    expect(again.id).not.toBe(first.id);
+  });
+
+  it('gemini errors yield a review item with ai_failed and an empty draft', () => {
+    for (const f of [() => ({ code: 500, body: 'boom' }), () => new Error('network'), () => ({ code: 200, body: 'not json' }), () => geminiOk('x' as any)]) {
+      const b = load({ props: { GEMINI_API_KEY: 'fake-key' }, fetch: f as Fetch });
+      b.run('setup()');
+      const r = b.call({ token: T, action: 'readSlips', images: [img('a')] });
+      expect(r.ok).toBe(true);
+      expect(r.items[0]).toMatchObject({ status: 'review', draft: {}, warnings: ['ai_failed'], imageHash: sha('a') });
+    }
+  });
+
+  it('unreadable fee stays null (absent) with fee_unread; promo zeros give no warning', () => {
+    const b = load({ props: { GEMINI_API_KEY: 'k' }, fetch: () => geminiOk({ ...BUY, commission: null }) });
+    b.run('setup()');
+    const it1 = b.call({ token: T, action: 'readSlips', images: [img('a')] }).items[0];
+    expect(it1.warnings).toContain('fee_unread');
+    expect(it1.draft.commission).toBeUndefined();
+    const p = load({ props: { GEMINI_API_KEY: 'k' }, fetch: () => geminiOk({ ...BUY, commission: '0', vat: '0', otherFee: '0' }) });
+    p.run('setup()');
+    const it2 = p.call({ token: T, action: 'readSlips', images: [img('a')] }).items[0];
+    expect(it2.warnings).toEqual([]);
+    expect(it2.draft.commission).toBe('0');
+    expect(it2.draft.promoFree).toBe(true);
+  });
+
+  it('missing key -> ai_not_configured and no rows', () => {
+    const b = load();
+    b.run('setup()');
+    expect(b.call({ token: T, action: 'readSlips', images: [img('a')] })).toEqual({ ok: false, error: 'ai_not_configured' });
+    expect(b.call({ token: T, action: 'pull' }).data.stock_inbox).toEqual([]);
+    expect(b.fetchCalls).toHaveLength(0);
+  });
+
+  it('validates image count and mime', () => {
+    const b = withAi();
+    b.run('setup()');
+    const eleven = Array.from({ length: 11 }, (_, i) => img(`i${i}`));
+    expect(b.call({ token: T, action: 'readSlips', images: eleven })).toEqual({ ok: false, error: 'bad_request' });
+    expect(b.call({ token: T, action: 'readSlips', images: [] })).toEqual({ ok: false, error: 'bad_request' });
+    expect(b.call({ token: T, action: 'readSlips', images: [{ name: 'x', mime: 'text/html', base64: b64('x') }] })).toEqual({ ok: false, error: 'bad_request' });
+    expect(b.fetchCalls).toHaveLength(0);
+    expect(b.call({ token: T, action: 'readSlips', images: Array.from({ length: 10 }, (_, i) => img(`j${i}`)) }).items).toHaveLength(10);
+  });
+
+  it('calls Gemini with default and overridden model, key in header, JSON schema output', () => {
+    const b = withAi();
+    b.run('setup()');
+    b.call({ token: T, action: 'readSlips', images: [img('a')] });
+    const c = b.fetchCalls[0];
+    expect(c.url).toContain('/models/gemini-2.5-flash:generateContent');
+    expect(c.url).not.toContain('fake-key');
+    expect(c.opts.headers['x-goog-api-key']).toBe('fake-key');
+    expect(c.opts.muteHttpExceptions).toBe(true);
+    const body = JSON.parse(c.opts.payload);
+    expect(body.generationConfig.responseMimeType).toBe('application/json');
+    expect(body.generationConfig.responseSchema).toBeTruthy();
+    expect(JSON.stringify(body)).toContain('never 0');
+    const m = withAi({ GEMINI_MODEL: 'gemini-x' });
+    m.run('setup()');
+    m.call({ token: T, action: 'readSlips', images: [img('a')] });
+    expect(m.fetchCalls[0].url).toContain('/models/gemini-x:');
+  });
+});
+
+describe('stock tables', () => {
+  it('setup creates the tabs and is idempotent on a sheet with existing data', () => {
+    const b = load();
+    b.run('setup()');
+    const row = { id: 'e1', date: '2026-12-19', kind: 'buy', shares: '0.0153334', price: '186.50', createdAt: '2026-12-21T00:00:00Z' };
+    expect(b.call({ token: T, action: 'upsert', table: 'stock_events', rows: [row] })).toEqual({ ok: true, count: 1 });
+    b.run('setup()');
+    const ev = b.call({ token: T, action: 'pull' }).data.stock_events;
+    expect(ev).toEqual([row]); // text kept exactly, trailing zero included
+    expect(typeof b.sheets.stock_events.grid[1][b.sheets.stock_events.grid[0].indexOf('price')]).toBe('string');
+  });
+
+  it('pull and upsert create a missing stock tab on a phase-1 sheet', () => {
+    const b = load();
+    b.run('setup()');
+    delete b.sheets.stock_events;
+    delete b.sheets.stock_inbox;
+    const data = b.call({ token: T, action: 'pull' }).data;
+    expect(data.stock_events).toEqual([]);
+    expect(data.stock_inbox).toEqual([]);
+    expect(data.txs).toEqual([]);
+    delete b.sheets.stock_events;
+    expect(b.call({ token: T, action: 'upsert', table: 'stock_events', rows: [{ id: 'e1', amount: '12.30' }] })).toEqual({ ok: true, count: 1 });
+    expect(b.call({ token: T, action: 'pull' }).data.stock_events[0].amount).toBe('12.30');
+  });
+});
