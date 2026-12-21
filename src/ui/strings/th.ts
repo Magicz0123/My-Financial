@@ -170,6 +170,8 @@ export const th = {
   frWallet: 'กระเป๋า',
   frConfirmIn: 'บันทึกรับคืน',
   frConfirmOut: 'บันทึกจ่ายคืน',
+  frOver: (name: string, net: string, extra: string) => `ยอดนี้เกินที่ค้างอยู่ (${net}) อยู่ ${extra} ถ้ายืนยัน ${name} จะกลายเป็นอีกฝั่งที่ค้างกัน`,
+  frConfirmOver: 'ยืนยัน บันทึกเกินยอดค้าง',
   frBadAmount: 'ยอดต้องเป็นตัวเลขมากกว่า 0',
   frNoWallet: 'เลือกกระเป๋าก่อนนะ',
   frHistory: 'ประวัติ',

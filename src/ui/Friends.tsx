@@ -30,6 +30,7 @@ export function Friends() {
   const [text, setText] = useState('');
   const [walletId, setWalletId] = useState('');
   const [busy, setBusy] = useState(false);
+  const [overOk, setOverOk] = useState(false);
   const [msg, setMsg] = useState('');
   const [error, setError] = useState('');
 
@@ -39,7 +40,7 @@ export function Friends() {
   const balances = friendBalances(s);
 
   const open = (p: Panel, init: Partial<{ name: string; hints: string; after: string; every: string; text: string }> = {}) => {
-    setPanel(p); setMsg(''); setError('');
+    setPanel(p); setMsg(''); setError(''); setOverOk(false);
     setName(init.name ?? ''); setHints(init.hints ?? ''); setAfter(init.after ?? '3'); setEvery(init.every ?? '3'); setText(init.text ?? '');
     setWalletId((wallets.find((w) => w.role === 'normal') ?? wallets[0])?.id ?? '');
   };
@@ -67,6 +68,8 @@ export function Friends() {
     const amount = parseBaht(text);
     if (amount === null) { setMsg(t('frBadAmount')); return; }
     if (!walletId || !wallets.some((w) => w.id === walletId)) { setMsg(t('frNoWallet')); return; }
+    const net = Math.abs(balances[f.id]?.net ?? 0);
+    if (amount > net && !overOk) { setMsg(t('frOver', f.name, formatBaht(net), formatBaht(amount - net))); setOverOk(true); return; }
     setMsg('');
     return run(async () => {
       await saveTx({ id: newId(), createdAt: new Date().toISOString(), date: bkkDate(new Date()), kind, amount, walletId, friendId: f.id });
@@ -125,7 +128,7 @@ export function Friends() {
               {here?.kind === 'edit' ? fields(f) : here?.kind === 'settle_in' || here?.kind === 'settle_out' ? (
                 <section class="qa-panel">
                   <label class="field">{t('frAmount')}
-                    <input type="text" inputMode="decimal" autoComplete="off" value={text} onInput={(e) => setText((e.currentTarget as HTMLInputElement).value)} />
+                    <input type="text" inputMode="decimal" autoComplete="off" value={text} onInput={(e) => { setText((e.currentTarget as HTMLInputElement).value); setOverOk(false); setMsg(''); }} />
                   </label>
                   <label class="field">{t('frWallet')}
                     <select value={walletId} onChange={(e) => setWalletId((e.currentTarget as HTMLSelectElement).value)}>
@@ -135,14 +138,14 @@ export function Friends() {
                   {msg && <p class="muted small" role="status">{msg}</p>}
                   {error && <p class="error" role="alert">{error}</p>}
                   <button type="button" class="btn" disabled={busy} onClick={() => settle(f, here.kind as 'settle_in' | 'settle_out')}>
-                    {t(here.kind === 'settle_in' ? 'frConfirmIn' : 'frConfirmOut')}
+                    {overOk ? t('frConfirmOver') : t(here.kind === 'settle_in' ? 'frConfirmIn' : 'frConfirmOut')}
                   </button>
                   <button type="button" class="btn-quiet" disabled={busy} onClick={() => setPanel(null)}>{t('frClose')}</button>
                 </section>
               ) : (
                 <div class="qa-chips">
-                  <button type="button" class="btn-quiet" disabled={busy} onClick={() => open({ kind: 'settle_in', id: f.id }, { text: b && b.net > 0 ? bahtText(b.net) : '' })}>{t('frSettleIn')}</button>
-                  <button type="button" class="btn-quiet" disabled={busy} onClick={() => open({ kind: 'settle_out', id: f.id }, { text: b && b.net < 0 ? bahtText(-b.net) : '' })}>{t('frSettleOut')}</button>
+                  {b && b.net > 0 && <button type="button" class="btn-quiet" disabled={busy} onClick={() => open({ kind: 'settle_in', id: f.id }, { text: bahtText(b.net) })}>{t('frSettleIn')}</button>}
+                  {b && b.net < 0 && <button type="button" class="btn-quiet" disabled={busy} onClick={() => open({ kind: 'settle_out', id: f.id }, { text: bahtText(-b.net) })}>{t('frSettleOut')}</button>}
                   <button type="button" class="btn-quiet" disabled={busy} onClick={() => (here?.kind === 'history' ? setPanel(null) : open({ kind: 'history', id: f.id }))}>{t('frHistory')}</button>
                   <button type="button" class="btn-quiet" disabled={busy} onClick={() => open({ kind: 'edit', id: f.id }, { name: f.name, hints: f.accountHints ?? '', after: String(f.remindAfterDays), every: String(f.remindEveryDays) })}>{t('frEdit')}</button>
                 </div>

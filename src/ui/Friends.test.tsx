@@ -62,7 +62,7 @@ describe('Friends', () => {
 
   it('settle_out reduces what we owe', async () => {
     const { getAllByText, getByText, getByLabelText } = render(<Friends />);
-    fireEvent.click(getAllByText('จ่ายคืน')[1]);
+    fireEvent.click(getAllByText('จ่ายคืน')[0]);
     type(getByLabelText('ยอด (บาท)'), '20');
     fireEvent.click(getByText('บันทึกจ่ายคืน'));
     await waitFor(() => expect(state.value!.txs.some((x) => x.kind === 'settle_out')).toBe(true));
@@ -92,5 +92,33 @@ describe('Friends', () => {
     const { getAllByText, getByText } = render(<Friends />);
     fireEvent.click(getAllByText('ประวัติ')[0]);
     expect(getByText(/หารค่าใช้จ่าย/)).toBeTruthy();
+  });
+
+  it('offers only the owed direction', () => {
+    state.value = { ...baseState(), friends: [...baseState().friends, { id: 'f3', name: 'ฟ้า', remindAfterDays: 3, remindEveryDays: 3 }] };
+    const { getAllByText, getByText } = render(<Friends />);
+    expect(getAllByText('รับคืน')).toHaveLength(1);
+    expect(getAllByText('จ่ายคืน')).toHaveLength(1);
+    expect(getByText('ไม่ค้างกัน')).toBeTruthy();
+  });
+
+  it('over-settle warns and needs a second confirm', async () => {
+    const { getAllByText, getByText, getByLabelText } = render(<Friends />);
+    fireEvent.click(getAllByText('รับคืน')[0]);
+    type(getByLabelText('ยอด (บาท)'), '150');
+    fireEvent.click(getByText('บันทึกรับคืน'));
+    expect(getByText(/เกินที่ค้างอยู่/)).toBeTruthy();
+    expect(state.value!.txs).toHaveLength(2);
+    fireEvent.click(getByText('ยืนยัน บันทึกเกินยอดค้าง'));
+    await waitFor(() => expect(state.value!.txs).toHaveLength(3));
+    expect(friendBalances(state.value!).f1.net).toBe(-5000);
+  });
+
+  it('exact full settle saves directly', async () => {
+    const { getAllByText, getByText } = render(<Friends />);
+    fireEvent.click(getAllByText('รับคืน')[0]);
+    fireEvent.click(getByText('บันทึกรับคืน'));
+    await waitFor(() => expect(state.value!.txs).toHaveLength(3));
+    expect(friendBalances(state.value!).f1.net).toBe(0);
   });
 });

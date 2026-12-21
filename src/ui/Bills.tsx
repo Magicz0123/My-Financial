@@ -47,10 +47,10 @@ export function Bills() {
   };
   const openAdd = () => { reset({ kind: 'add' }); setName(''); setText(''); setDay(''); setCatId(''); };
 
-  async function run(fn: () => Promise<void>, errKey: 'blErr' = 'blErr') {
+  async function run(fn: () => Promise<void>) {
     if (busyRef.current) return;
     busyRef.current = true; setBusy(true); setError('');
-    try { await fn(); } catch { setError(t(errKey)); } finally { busyRef.current = false; setBusy(false); }
+    try { await fn(); } catch { setError(t('blErr')); } finally { busyRef.current = false; setBusy(false); }
   }
 
   const addBill = () => {
