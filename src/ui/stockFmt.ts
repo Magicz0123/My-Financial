@@ -29,8 +29,8 @@ export const signedPct = (a: Q | undefined): string => {
   if (isZeroText(s)) return '0.00%';
   return (s.startsWith('-') ? '−' : '+') + group(s.replace('-', '')) + '%';
 };
-/** ค่าเต็มแบบไม่ปัด (ทศนิยมจบ) หรือเศษส่วนถ้าไม่จบ */
-export const exact = (a: Q): string => qToDecExact(a) ?? `≈ ${fmtQ(a, 10)} (${a.n}/${a.d})`;
+/** ค่าเต็มทุกหลัก (ทศนิยมจบ); ถ้าไม่จบ → ปัด 10 ตำแหน่งพร้อมข้อความบอก (ไม่แสดงเศษส่วนดิบ) */
+export const exact = (a: Q): string => qToDecExact(a) ?? t('pfExactApprox', fmtQ(a, 10));
 
 /** เวลาไทย HH:MM ของเวลา ISO; อ่านไม่ได้ → '—' */
 export function bkkTime(at: string): string {

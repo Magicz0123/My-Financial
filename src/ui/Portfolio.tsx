@@ -10,14 +10,15 @@ import { baht, exact, num, priceAtLabel, signedBaht, signedPct, thaiShort } from
 
 export const REFRESH_MS = 15 * 60 * 1000;
 
-/** ตัวเลขที่แตะ/กดค้างแล้วเห็นค่าเต็ม (title บนเดสก์ท็อป, แตะเพื่อขยายบนมือถือ) */
+let figSeq = 0;
+/** ตัวเลขที่แตะแล้วเห็นค่าเต็ม: ปุ่ม aria-expanded/aria-controls ชี้ไปที่ข้อความค่าเต็ม (role=status) */
 function Fig({ a, text, class: cls }: { a: Q; text: string; class?: string }) {
   const [open, setOpen] = useState(false);
-  const ex = exact(a);
+  const [id] = useState(() => `fig-${++figSeq}`);
   return (
     <>
-      <button type="button" class={`fig ${cls ?? ''}`} title={ex} aria-expanded={open} onClick={() => setOpen((v) => !v)}>{text}</button>
-      {open && <span class="fig-exact small muted">{t('pfExact', ex)}</span>}
+      <button type="button" class={`fig ${cls ?? ''}`} aria-label={t('pfExactAria', text)} aria-expanded={open} aria-controls={id} onClick={() => setOpen((v) => !v)}>{text}</button>
+      <span id={id} role="status" class="fig-exact small muted">{open ? t('pfExact', exact(a)) : ''}</span>
     </>
   );
 }
@@ -142,6 +143,7 @@ export function Portfolio() {
   const missingPrice = [...p.stale, ...(noRate ? ['USD/THB'] : [])];
   const incomplete = tot.incomplete || missingPrice.length > 0 || p.incompleteCost.length > 0;
   const warns = ledger.value.warnings;
+  const staleHeld = p.rows.some((r) => { const pp = prices.value[r.symbol]; return !!pp && isPriceStale(pp.at, now); });
 
   return (
     <main class="page">
@@ -167,6 +169,7 @@ export function Portfolio() {
           <section class="hero pf-hero" aria-labelledby="pf-value-l">
             <p id="pf-value-l" class="hero-label">{t('pfTotalValue')}{tot.incomplete && <span class="badge badge-warn">{t('pfIncomplete')}</span>}</p>
             <p class="pf-big" data-testid="pf-value"><Fig a={tot.valueThb} text={baht(tot.valueThb)} /></p>
+            {staleHeld && <p class="small" data-testid="pf-stale-hint" style={{ color: 'var(--warn)' }}>{t('pfStaleHint')}</p>}
             <p class="hero-label">{t('pfTrueProfit')}</p>
             <p class="pf-gain">
               <span data-testid="pf-gain"><Fig a={tot.gainThb} text={signedBaht(tot.gainThb)} /></span>{' '}

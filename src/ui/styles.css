@@ -133,6 +133,7 @@ select.chip, input.chip { padding-right: 10px; }
 .pf-big { font-family: var(--font-num); font-size: 40px; line-height: 1.2; margin: 4px 0; color: var(--accent); }
 .pf-gain { font-size: 20px; font-weight: 600; margin: 4px 0; }
 .fig { min-height: var(--tap); padding: 0 4px; font: inherit; color: inherit; background: transparent; border: 0; border-bottom: 1px dotted var(--muted); cursor: pointer; }
+.fig-exact:empty { display: none; }
 .fig-exact { display: block; overflow-wrap: anywhere; }
 .pf-tabs { display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px; margin: 12px 0; padding: 4px; background: var(--track); border-radius: var(--r-ctl); }
 .pf-split .row, .pf-warn { min-height: var(--tap); }

@@ -80,6 +80,36 @@ describe('stocks data layer', () => {
     expect(S.state.value!.txs.find((x) => x.id === 'st-m2')).toBeUndefined();
   });
 
+  it('manual price: older fetched price keeps it; newer fetched price replaces it and drops source', async () => {
+    await K.saveStockEvent(ev({ id: 'b2', kind: 'buy', market: 'TH', symbol: 'PTT', shares: '100', amount: '3400', date: '2026-12-19' }));
+    expect(K.setManualPrice('PTT', '40', new Date('2026-12-21T05:00:00Z'))).toBe(true);
+    expect(K.prices.value.PTT).toEqual({ price: '40', at: '2026-12-21T05:00:00.000Z', source: 'manual' });
+    handler = () => ({ ok: true, prices: { 'PTT:BKK': { price: '34', at: '2026-12-18T09:00:00Z' } }, usdThb: null, daily: {} });
+    await K.refreshPrices(new Date('2026-12-21T05:00:00Z'));
+    expect(K.prices.value.PTT).toMatchObject({ price: '40', source: 'manual' });
+    handler = () => ({ ok: true, prices: { 'PTT:BKK': { price: '41', at: '2026-12-21T06:00:00Z' } }, usdThb: null, daily: {} });
+    await K.refreshPrices(new Date('2026-12-21T06:30:00Z'));
+    expect(K.prices.value.PTT).toEqual({ price: '41', at: '2026-12-21T06:00:00Z' });
+  });
+
+  it('setManualPrice rejects 0, negative and garbage and leaves prices untouched', () => {
+    for (const bad of ['0', '0.00', '-5', 'abc', '', '1e3']) expect(K.setManualPrice('PTT', bad)).toBe(false);
+    expect(K.prices.value.PTT).toBeUndefined();
+  });
+
+  it('saveStockEvent: deposit changed to buy soft-deletes its transfer; changing the bank keeps one tx with same createdAt', async () => {
+    await withWallets();
+    await S.save('wallets', wallet('w-bank2', 'normal'));
+    await K.saveStockEvent(ev({ id: 'm3', kind: 'deposit', thb: '100', walletId: 'w-bank' }));
+    const first = S.state.value!.txs.find((x) => x.id === 'st-m3')!;
+    await K.saveStockEvent(ev({ id: 'm3', kind: 'deposit', thb: '100', walletId: 'w-bank2' }));
+    const txs = S.state.value!.txs.filter((x) => x.id === 'st-m3');
+    expect(txs).toHaveLength(1);
+    expect(txs[0]).toMatchObject({ walletId: 'w-bank2', toWalletId: 'w-dime', createdAt: first.createdAt });
+    await K.saveStockEvent(ev({ id: 'm3', kind: 'buy', market: 'TH', symbol: 'PTT', shares: '1', amount: '10' }));
+    expect(S.state.value!.txs.find((x) => x.id === 'st-m3')!.deleted).toBe(true);
+  });
+
   it('deposit confirm creates a transfer, not an expense', async () => {
     await withWallets();
     const item = inbox('i2');

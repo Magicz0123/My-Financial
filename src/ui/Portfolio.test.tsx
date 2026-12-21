@@ -103,7 +103,7 @@ describe('Portfolio', () => {
     expect(row.textContent).toContain('+฿410.00');
   });
 
-  it('tapping a figure reveals its exact value', () => {
+  it('tapping a figure reveals its exact value, accessibly', () => {
     stockEvents.value = [
       ev({ id: 'b', kind: 'buy', market: 'TH', symbol: 'PTT', shares: '3', price: '33.333', amount: '99.999' }),
     ];
@@ -111,10 +111,37 @@ describe('Portfolio', () => {
     const { getByTestId, queryByText } = render(<Portfolio />);
     const fig = getByTestId('pf-value').querySelector('button') as HTMLButtonElement;
     expect(fig.textContent).toBe('฿102.37');
+    expect(fig.getAttribute('aria-label')).toBe('ดูค่าเต็ม: ฿102.37');
+    expect(fig.getAttribute('aria-expanded')).toBe('false');
+    expect(fig.hasAttribute('title')).toBe(false);
     expect(queryByText('ค่าเต็ม 102.3702')).toBeNull();
     fireEvent.click(fig);
-    expect(getByTestId('pf-value').textContent).toContain('ค่าเต็ม 102.3702');
-    expect(fig.getAttribute('title')).toBe('102.3702');
+    expect(fig.getAttribute('aria-expanded')).toBe('true');
+    const shown = document.getElementById(fig.getAttribute('aria-controls')!)!;
+    expect(shown.textContent).toBe('ค่าเต็ม 102.3702');
+    expect(shown.getAttribute('role')).toBe('status');
+  });
+
+  it('non-terminating exact values are rounded to 10 dp with a note, never a raw fraction', () => {
+    // 1 ÷ 3 pct-like: 3 shares bought for 1 baht, priced at 1 → cost 1, value 3 → pct 2; use value 1/3
+    stockEvents.value = [ev({ id: 'b', kind: 'buy', market: 'TH', symbol: 'PTT', shares: '1', price: '1', amount: '1' }), ev({ id: 's', kind: 'split', market: 'TH', symbol: 'PTT', ratioFrom: '3', ratioTo: '1', date: '2026-12-11' })];
+    stocks.prices.value = { PTT: { price: '1', at: '2026-12-21T03:05:00Z' } };
+    const { getByTestId } = render(<Portfolio />);
+    const box = getByTestId('pf-value');
+    fireEvent.click(box.querySelector('button')!);
+    expect(box.textContent).toContain('ค่าเต็ม ≈ 0.3333333333 (ปัดที่ 10 ตำแหน่ง)');
+    expect(box.textContent).not.toMatch(/\d+\/\d+/);
+    expect(box.querySelector('button')!.getAttribute('title')).toBeNull();
+  });
+
+  it('hints next to the total when a held price is older than 1 business day', () => {
+    stockEvents.value = [ev({ id: 'b', kind: 'buy', market: 'TH', symbol: 'PTT', shares: '1', price: '34', amount: '34' })];
+    stocks.prices.value = { PTT: { price: '34', at: '2026-12-17T09:00:00Z' } };
+    const { getByTestId } = render(<Portfolio />);
+    expect(getByTestId('pf-stale-hint').textContent).toBe('บางตัวใช้ราคาเก่า');
+    cleanup();
+    stocks.prices.value = { PTT: { price: '34', at: '2026-12-21T03:00:00Z' } };
+    expect(render(<Portfolio />).queryByTestId('pf-stale-hint')).toBeNull();
   });
 
   it('shows a clear "ไม่ครบ" notice listing unpriced symbols and the excluded cost', () => {
