@@ -57,6 +57,23 @@ describe('Home', () => {
     expect(getByText(/ตัดอีก 2 วัน/)).toBeTruthy();
   });
 
+  it('before a future startDate shows a calm start notice instead of budgets', () => {
+    state.value = baseState({ settings: { ...baseState().settings, startDate: '2027-01-01' }, txs: [expense({ amount: 9999900 })] });
+    const { getByText, queryByTestId, queryByText } = render(<Home />);
+    expect(getByText('เริ่มใช้งาน 1 ม.ค. 2570')).toBeTruthy();
+    expect(queryByTestId('shown')).toBeNull();
+    expect(queryByText(/เงินเดือนคงเหลือ|เริ่มรอบเงินเดือน/)).toBeNull();
+    expect(queryByText(/−|-฿/)).toBeNull();
+    expect(getByText('ข้าวมันไก่')).toBeTruthy(); // today's list still shows
+  });
+
+  it('on the start date itself shows the budget', () => {
+    vi.setSystemTime(new Date('2027-01-01T05:00:00Z'));
+    state.value = baseState({ settings: { ...baseState().settings, startDate: '2027-01-01' }, txs: [] });
+    const { getByTestId } = render(<Home />);
+    expect(getByTestId('shown')).toBeTruthy();
+  });
+
   it('shows the salary remaining once started', () => {
     const { getByText } = render(<Home />);
     expect(getByText(/เงินเดือนคงเหลือ/)).toBeTruthy();

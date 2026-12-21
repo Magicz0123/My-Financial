@@ -29,6 +29,11 @@ function txTitle(tx: Tx, s: AppState): string {
   return tx.merchant || s.categories.find((c) => c.id === tx.categoryId)?.name || strings.txKind[tx.kind] || tx.kind;
 }
 
+function thaiDate(d: string): string {
+  const [y, m, day] = d.split('-').map(Number);
+  return t('dateTh', day, strings.monthShort[m - 1], y + 543);
+}
+
 function SyncStatus() {
   const n = outboxCount.value;
   const text = syncError.value && n > 0 ? t('syncError') : !online.value ? t('syncOffline') : n > 0 ? t('syncPending', n) : t('syncDone');
@@ -43,6 +48,8 @@ export function Home() {
 
   const now = new Date();
   const today = bkkDate(now);
+  // ก่อนวันเริ่มนับงบ: แสดงสถานะสงบ ไม่แสดงตัวเลขงบ
+  const notStarted = today < s.settings.startDate;
   const w = weekStatus(s, now);
   const m = monthStatus(s, now);
   const bal = Object.values(friendBalances(s));
@@ -57,6 +64,13 @@ export function Home() {
     <main class="page home">
       <SyncStatus />
 
+      {notStarted ? (
+        <section class="hero" aria-labelledby="hero-label">
+          <p id="hero-label" class="hero-label">{t('homeStarts', thaiDate(s.settings.startDate))}</p>
+          <FieldStrip />
+          <p class="hero-week">{t('homeStartsLine')}</p>
+        </section>
+      ) : (
       <section class="hero" aria-labelledby="hero-label">
         <p id="hero-label" class="hero-label">{t('todayLeft')}</p>
         <p class={`hero-num ${over ? 'is-over' : w.color === 'orange' ? 'is-warn' : ''}`} data-testid="shown">{formatBaht(w.shown)}</p>
@@ -64,6 +78,7 @@ export function Home() {
         <FieldStrip />
         <p class="hero-week">{t('weekLeft', formatBaht(w.weekRemaining), w.daysLeft)}</p>
       </section>
+      )}
 
       <section class="cards">
         {(owedToMe > 0 || iOwe > 0) && (
@@ -77,10 +92,12 @@ export function Home() {
             ))}
           </a>
         )}
-        <div class="card">
-          <span aria-hidden="true">💼</span>
-          <span>{m.started ? t('salaryLeft', formatBaht(m.remaining)) : t('salaryNotStarted', `1 ${strings.monthShort[firstMonth - 1]}`)}</span>
-        </div>
+        {!notStarted && (
+          <div class="card">
+            <span aria-hidden="true">💼</span>
+            <span>{m.started ? t('salaryLeft', formatBaht(m.remaining)) : t('salaryNotStarted', `1 ${strings.monthShort[firstMonth - 1]}`)}</span>
+          </div>
+        )}
         {pending > 0 && (
           <a class="card" href="#/pending"><span aria-hidden="true">📥</span><span>{t('pendingCard', pending)}</span></a>
         )}
