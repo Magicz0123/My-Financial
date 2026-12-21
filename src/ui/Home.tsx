@@ -102,6 +102,13 @@ export function Home() {
         )}
       </section>
 
+      <nav class="cards" aria-label={t('menuTitle')}>
+        <a class="card" href="#/tx"><span aria-hidden="true">🧾</span><span>{t('menuTx')}</span></a>
+        <a class="card" href="#/wallets"><span aria-hidden="true">👛</span><span>{t('menuWallets')}</span></a>
+        <a class="card" href="#/categories"><span aria-hidden="true">🏷️</span><span>{t('menuCategories')}</span></a>
+        <a class="card" href="#/settings"><span aria-hidden="true">⚙️</span><span>{t('menuSettings')}</span></a>
+      </nav>
+
       <button type="button" class="fab" aria-label={t('addTx')} onClick={() => navigate('#/add')}>+</button>
     </main>
   );

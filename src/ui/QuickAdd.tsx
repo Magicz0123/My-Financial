@@ -4,29 +4,38 @@ import { parseBaht } from '../core/money';
 import { bkkDate } from '../core/time';
 import type { Category, Satang, Split, Tx } from '../core/types';
 import { newId, save, saveTx, state } from '../data/store';
-import { navigate } from './router';
+import { navigate, route } from './router';
 import { strings, t } from './strings';
 
 type Tab = 'expense' | 'income' | 'transfer';
 type Mode = 'normal' | 'split' | 'friend_paid' | 'savings' | 'extra';
+const bahtText = (v: number) => String(v / 100).replace(/\.(\d)$/, '.$10');
+const tabOf = (tx?: Tx): Tab => (!tx ? 'expense' : tx.kind === 'income' ? 'income' : tx.kind === 'transfer' ? 'transfer' : 'expense');
+const modeOf = (tx?: Tx): Mode =>
+  !tx ? 'normal' : tx.kind === 'friend_paid' ? 'friend_paid' : tx.kind === 'savings_spend' ? 'savings' : tx.kind === 'extra_spend' ? 'extra'
+    : tx.kind === 'expense' && tx.splits?.length ? 'split' : 'normal';
+/** ชนิดที่หน้านี้แก้ไขได้ (ชนิดอื่นลบได้อย่างเดียวจากหน้ารายการ) */
+export const EDITABLE_KINDS: Tx['kind'][] = ['expense', 'friend_paid', 'savings_spend', 'extra_spend', 'income', 'transfer'];
 const INCOME_KINDS = ['salary', 'weekly', 'extra'] as const;
 const TOP = 8;
 
 export function QuickAdd() {
   const s = state.value;
+  const editId = new URLSearchParams(route.value.split('?')[1] ?? '').get('edit');
+  const orig = editId ? s?.txs.find((x) => x.id === editId && !x.deleted && EDITABLE_KINDS.includes(x.kind)) : undefined;
   const amountRef = useRef<HTMLInputElement>(null);
-  const [tab, setTab] = useState<Tab>('expense');
-  const [modeState, setMode] = useState<Mode>('normal');
+  const [tab, setTab] = useState<Tab>(() => tabOf(orig));
+  const [modeState, setMode] = useState<Mode>(() => modeOf(orig));
   const busyRef = useRef(false);
-  const [amountText, setAmountText] = useState('');
-  const [date, setDate] = useState(() => bkkDate(new Date()));
-  const [walletPick, setWalletPick] = useState<string | null>(null);
-  const [toWallet, setToWallet] = useState<string | null>(null);
-  const [feeText, setFeeText] = useState('');
-  const [picked, setPicked] = useState<string[]>([]);
-  const [custom, setCustom] = useState(false);
-  const [customText, setCustomText] = useState<Record<string, string>>({});
-  const [paidBy, setPaidBy] = useState<string | null>(null);
+  const [amountText, setAmountText] = useState(() => (orig ? bahtText(orig.amount) : ''));
+  const [date, setDate] = useState(() => orig?.date ?? bkkDate(new Date()));
+  const [walletPick, setWalletPick] = useState<string | null>(orig?.walletId ?? null);
+  const [toWallet, setToWallet] = useState<string | null>(orig?.toWalletId ?? null);
+  const [feeText, setFeeText] = useState(() => (orig?.fee ? bahtText(orig.fee) : ''));
+  const [picked, setPicked] = useState<string[]>(() => orig?.splits?.map((x) => x.friendId) ?? []);
+  const [custom, setCustom] = useState(() => !!orig?.splits?.length);
+  const [customText, setCustomText] = useState<Record<string, string>>(() => Object.fromEntries((orig?.splits ?? []).map((x) => [x.friendId, bahtText(x.amount)])));
+  const [paidBy, setPaidBy] = useState<string | null>(orig?.friendId ?? null);
   const [newName, setNewName] = useState('');
   const [showAll, setShowAll] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -59,6 +68,7 @@ export function QuickAdd() {
   }, [s]);
 
   if (!s) return <main class="page"><p class="muted">{t('loading')}</p></main>;
+  if (editId && !orig) return <main class="page"><p class="muted">{t('qaNotFound')}</p><a class="btn" href="#/tx">{t('txTitle')}</a></main>;
 
   const amount = parseBaht(amountText);
   const walletId = walletPick && wallets.some((w) => w.id === walletPick) ? walletPick : lastWallet;
@@ -91,8 +101,12 @@ export function QuickAdd() {
     busyRef.current = true;
     setBusy(true); setError('');
     try {
-      await saveTx({ ...tx, id: newId(), createdAt: new Date().toISOString() });
-      navigate('#/');
+      // แก้ไข: เขียนทับแถวเดิมด้วย id เดิม (ไม่สร้างรายการที่สอง) และคงชื่อร้าน/โน้ตเดิม
+      await saveTx({
+        ...tx, id: orig?.id ?? newId(), createdAt: orig?.createdAt ?? new Date().toISOString(),
+        ...(orig?.merchant ? { merchant: orig.merchant } : {}), ...(orig?.note ? { note: orig.note } : {}),
+      });
+      navigate(orig ? '#/tx' : '#/');
     } catch {
       setError(t('qaErrSave')); setBusy(false);
     } finally {
@@ -108,6 +122,7 @@ export function QuickAdd() {
     if (mode === 'extra') return commit({ ...base, kind: 'extra_spend', walletId: walletOf() });
     return commit({ ...base, kind: 'expense', walletId: walletOf(), ...(mode === 'split' && splits ? { splits } : {}) });
   };
+  const keepCategory = () => orig?.categoryId ? tapCategory(orig.categoryId) : undefined;
   const tapIncome = (incomeKind: (typeof INCOME_KINDS)[number]) => {
     if (blocker || amount === null) return;
     return commit({ date, amount, kind: 'income', incomeKind, walletId: walletOf() });
@@ -152,8 +167,8 @@ export function QuickAdd() {
   return (
     <main class="page">
       <div class="qa-head">
-        <h1 class="title">{t('qaTitle')}</h1>
-        <a class="btn-quiet" href="#/" aria-label={t('qaClose')}>✕</a>
+        <h1 class="title">{orig ? t('qaEditTitle') : t('qaTitle')}</h1>
+        <a class="btn-quiet" href={orig ? '#/tx' : '#/'} aria-label={t('qaClose')}>✕</a>
       </div>
 
       <div class="qa-tabs" role="group" aria-label={t('qaTabsLabel')}>
@@ -228,8 +243,11 @@ export function QuickAdd() {
                 <button key={k} type="button" class="qa-cat" data-testid="cat" disabled={!!blocker || busy} onClick={() => tapIncome(k)}>{strings.qaIncomeKinds[k]}</button>
               ))}
             </div>
-          ) : cats.length === 0 ? <p class="muted">{t('qaNoCats')}</p> : (
+          ) : cats.length === 0 && !orig?.categoryId ? <p class="muted">{t('qaNoCats')}</p> : (
             <>
+              {orig?.categoryId && (
+                <button type="button" class="btn" disabled={!!blocker || busy} onClick={keepCategory}>{t('qaKeepCat')}</button>
+              )}
               <div class="qa-cats">
                 {shown.map((c) => (
                   <button key={c.id} type="button" class="qa-cat" data-testid="cat" disabled={!!blocker || busy} onClick={() => tapCategory(c.id)}>

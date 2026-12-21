@@ -1,13 +1,16 @@
 import { useEffect } from 'preact/hooks';
 import { getConfig } from '../data/api';
-import { loadLocal, startAutoSync, sync } from '../data/store';
+import { loadLocal, startAutoSync, state, sync } from '../data/store';
 import { Bills } from './Bills';
+import { Categories } from './Categories';
 import { Friends } from './Friends';
 import { Home } from './Home';
 import { Pending } from './Pending';
 import { QuickAdd } from './QuickAdd';
 import { route } from './router';
+import { Settings } from './Settings';
 import { t } from './strings';
+import { Transactions } from './Transactions';
 import { Wallets } from './Wallets';
 
 export function App() {
@@ -18,7 +21,13 @@ export function App() {
   }, []);
 
   if (route.value === '#/' || route.value === '') return <Home />;
-  if (route.value === '#/add') return <QuickAdd />;
+  if (route.value === '#/add' || route.value.startsWith('#/add?')) {
+    // key: เปลี่ยนรายการที่แก้ หรือข้อมูลเพิ่งโหลดเสร็จ → เริ่มฟอร์มใหม่ด้วยค่าที่ถูกต้อง
+    return <QuickAdd key={`${route.value}|${state.value ? 1 : 0}`} />;
+  }
+  if (route.value === '#/tx') return <Transactions />;
+  if (route.value === '#/categories') return <Categories />;
+  if (route.value === '#/settings') return <Settings />;
   if (route.value === '#/wallets') return <Wallets />;
   if (route.value === '#/pending') return <Pending />;
   if (route.value === '#/friends') return <Friends />;

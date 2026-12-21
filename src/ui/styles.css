@@ -68,3 +68,10 @@ select.chip, input.chip { padding-right: 10px; }
 /* กระเป๋า / รอโอน */
 .amt-over { color: var(--over); font-weight: 600; }
 .pending-row { display: grid; gap: 10px; padding: 14px; background: var(--surface); border-radius: var(--r-row); }
+
+/* รายการทั้งหมด / หมวดหมู่ / ตั้งค่า */
+.row-btn { width: 100%; border: 0; font: inherit; color: var(--ink); text-align: left; cursor: pointer; }
+.num { font-family: var(--font-num); white-space: nowrap; }
+.swatch { display: inline-block; width: 20px; height: 20px; border-radius: 50%; border: 1px solid var(--line); flex: none; }
+.field input[type="color"] { padding: 4px; width: 100%; }
+.cat-sub { margin-left: 24px; }
