@@ -2,7 +2,7 @@ import { useRef, useState } from 'preact/hooks';
 import { formatBaht, parseBaht } from '../core/money';
 import { bkkDate } from '../core/time';
 import type { PendingTransfer } from '../core/types';
-import { newId, save, saveTx, state } from '../data/store';
+import { save, saveTx, state } from '../data/store';
 import { strings, t } from './strings';
 
 const bahtText = (s: number) => String(s / 100).replace(/\.(\d)$/, '.$10');
@@ -25,8 +25,9 @@ export function Pending() {
   const sources = (p: PendingTransfer) => wallets.filter((w) => w.id !== p.toWalletId);
   const begin = (p: PendingTransfer) => {
     const src = sources(p);
-    const pref = src.find((w) => w.id === p.fromWalletId) ?? src.find((w) => w.role === 'normal') ?? src[0];
-    setOpenId(p.id); setFromId(pref?.id ?? ''); setText(bahtText(p.amount)); setMsg(''); setError('');
+    const prev = existingTransfer(p);
+    const pref = src.find((w) => w.id === (prev?.walletId ?? p.fromWalletId)) ?? src.find((w) => w.role === 'normal') ?? src[0];
+    setOpenId(p.id); setFromId(pref?.id ?? ''); setText(bahtText(prev?.amount ?? p.amount)); setMsg(''); setError('');
   };
 
   async function run(fn: () => Promise<void>, errKey: 'pendingErrTx' | 'pendingErrCancel') {
@@ -40,18 +41,15 @@ export function Pending() {
   const existingTransfer = (p: PendingTransfer) => s.txs.find((x) => x.id === transferId(p) && !x.deleted);
 
   const confirm = (p: PendingTransfer) => {
-    const exists = !!existingTransfer(p);
     const amount = parseBaht(text);
-    if (!exists) {
-      if (amount === null) { setMsg(t('pendingBadAmount')); return; }
-      if (!fromId || fromId === p.toWalletId || !wallets.some((w) => w.id === fromId)) { setMsg(t('pendingNoSource')); return; }
-    }
+    if (amount === null) { setMsg(t('pendingBadAmount')); return; }
+    if (!fromId || fromId === p.toWalletId || !wallets.some((w) => w.id === fromId)) { setMsg(t('pendingNoSource')); return; }
     setMsg('');
     return run(async () => {
       const txId = transferId(p);
-      if (!existingTransfer(p)) {
-        await saveTx({ id: txId, createdAt: new Date().toISOString(), date: bkkDate(new Date()), kind: 'transfer', amount: amount!, walletId: fromId, toWalletId: p.toWalletId });
-      }
+      // upsert ด้วย id เดิม: ค่าที่แก้ล่าสุดทับของเดิมเสมอ ไม่เกิดการโอนซ้ำ
+      const prev = existingTransfer(p);
+      await saveTx({ ...prev, id: txId, createdAt: prev?.createdAt ?? new Date().toISOString(), date: prev?.date ?? bkkDate(new Date()), kind: 'transfer', amount, walletId: fromId, toWalletId: p.toWalletId });
       try {
         const cur = state.value?.pending.find((x) => x.id === p.id) ?? p;
         await save('pending', { ...cur, status: 'done' as const, txId });

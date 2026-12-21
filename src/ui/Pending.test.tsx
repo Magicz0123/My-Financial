@@ -131,6 +131,26 @@ describe('Pending', () => {
     expect(walletBalance(state.value!, 'w2')).toBe(55000);
   });
 
+  it('retry after partial failure uses the edited amount (one transfer, overwritten)', async () => {
+    const orig = save.getMockImplementation()!;
+    save.mockImplementationOnce(async () => { throw new Error('idb'); });
+    const first = render(<Pending />);
+    fireEvent.click(first.getAllByText('โอนแล้ว')[0]);
+    fireEvent.click(first.getByText('ยืนยันโอนแล้ว'));
+    await first.findByText(/บันทึกการโอนแล้ว แต่ปิดรายการรอโอนไม่สำเร็จ/);
+    first.unmount();
+    save.mockImplementation(orig);
+    const second = render(<Pending />);
+    fireEvent.click(second.getAllByText('โอนแล้ว')[0]);
+    fireEvent.input(second.getByLabelText('ยอดที่โอน (บาท)'), { target: { value: '150' } });
+    fireEvent.click(second.getByText('ยืนยันโอนแล้ว'));
+    await waitFor(() => expect(pend('p1').status).toBe('done'));
+    expect(state.value!.txs).toHaveLength(1);
+    expect(state.value!.txs[0].amount).toBe(15000);
+    expect(walletBalance(state.value!, 'w2')).toBe(85000);
+    expect(walletBalance(state.value!, 'w-s')).toBe(15000);
+  });
+
   it('cancel is blocked when the transfer already exists (no orphan transfer)', async () => {
     const orig = save.getMockImplementation()!;
     save.mockImplementationOnce(async () => { throw new Error('idb'); });
