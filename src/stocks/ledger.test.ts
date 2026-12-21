@@ -1,0 +1,246 @@
+import { describe, it, expect } from 'vitest';
+import { computeLedger } from './ledger';
+import type { StockEvent } from './types';
+import { q, add } from './num';
+import type { Q } from './types';
+
+let seq = 0;
+const ev = (p: Partial<StockEvent> & Pick<StockEvent, 'kind'>): StockEvent => {
+  seq++;
+  return { id: p.id ?? 'e' + String(seq).padStart(3, '0'), date: '2026-12-01', createdAt: '2026-12-01T00:00:' + String(seq).padStart(2, '0'), ...p };
+};
+const noRate = () => null;
+const AAPL = { market: 'US' as const, symbol: 'NASDAQ:AAPL' };
+const fxBuy = (usd: string, thb: string, rate: string, extra: Partial<StockEvent> = {}) =>
+  ev({ kind: 'fx_buy', usd, thb, rate, rateSource: 'slip', ...extra });
+const codes = (l: ReturnType<typeof computeLedger>) => l.warnings.map(w => w.code).sort();
+const sum = (xs: Q[]) => xs.reduce(add, q(0));
+
+describe('computeLedger', () => {
+  it('buy uses the oldest USD lot first', () => {
+    const l = computeLedger([
+      fxBuy('100', '3200', '32', { id: 'L1', date: '2026-12-01' }),
+      fxBuy('100', '3500', '35', { id: 'L2', date: '2026-12-02' }),
+      ev({ kind: 'buy', ...AAPL, date: '2026-12-03', shares: '1.5', price: '100' }),
+    ], noRate);
+    expect(l.holdings).toHaveLength(1);
+    expect(l.holdings[0].shares).toEqual(q('1.5'));
+    expect(l.holdings[0].costNative).toEqual(q('150'));
+    expect(l.holdings[0].costThb).toEqual(q('4950'));
+    expect(l.usdLots).toHaveLength(1);
+    expect(l.usdLots[0]).toMatchObject({ sourceId: 'L2', usdLeft: q('50'), thbCostLeft: q('1750') });
+    expect(l.warnings).toEqual([]);
+  });
+
+  it('average cost and realized gain', () => {
+    const l = computeLedger([
+      fxBuy('1000', '32000', '32'),
+      ev({ kind: 'buy', ...AAPL, shares: '10', price: '10' }),
+      ev({ kind: 'buy', ...AAPL, shares: '10', price: '20' }),
+      ev({ kind: 'sell', ...AAPL, shares: '10', price: '30', commission: '1', feeCurrency: 'USD', rate: '32', rateSource: 'slip' }),
+    ], noRate);
+    expect(l.realized).toHaveLength(1);
+    const r = l.realized[0];
+    expect(r.proceedsNative).toEqual(q('299'));
+    expect(r.costNative).toEqual(q('150'));
+    expect(r.gainNative).toEqual(q('149'));
+    expect(r.costThb).toEqual(q('4800'));
+    expect(r.proceedsThb).toEqual(q('9568'));
+    expect(r.gainThb).toEqual(q('4768'));
+    expect(l.holdings[0]).toMatchObject({ shares: q('10'), costNative: q('150'), costThb: q('4800') });
+    expect(l.feesThb).toEqual([{ date: '2026-12-01', thb: q('32') }]);
+  });
+
+  it('sale proceeds become a new lot at that day rate', () => {
+    const base = [
+      fxBuy('100', '3200', '32', { id: 'L1' }),
+      ev({ kind: 'buy', ...AAPL, shares: '1', price: '100' }),
+    ];
+    const slip = computeLedger([...base, ev({ id: 'S', kind: 'sell', ...AAPL, shares: '1', price: '120', rate: '35', rateSource: 'slip' })], noRate);
+    expect(slip.usdLots).toEqual([{ sourceId: 'S', date: '2026-12-01', usdLeft: q('120'), thbCostLeft: q('4200'), estimated: false }]);
+    expect(slip.realized[0].gainThb).toEqual(q('1000'));
+    expect(slip.warnings).toEqual([]);
+
+    const daily = computeLedger([...base, ev({ id: 'S', kind: 'sell', ...AAPL, shares: '1', price: '120' })], () => '36');
+    expect(daily.usdLots).toEqual([{ sourceId: 'S', date: '2026-12-01', usdLeft: q('120'), thbCostLeft: q('4320'), estimated: true }]);
+    expect(daily.warnings).toEqual([{ eventId: 'S', code: 'rate_estimated' }]);
+  });
+
+  it('fx_sell splits cost and fx gain FIFO', () => {
+    const l = computeLedger([
+      fxBuy('100', '3200', '32', { id: 'L1' }),
+      ev({ id: 'X', kind: 'fx_sell', usd: '100', thb: '3400', rate: '34', rateSource: 'slip' }),
+    ], noRate);
+    expect(l.fx).toEqual([{ eventId: 'X', date: '2026-12-01', usd: q('100'), thbCost: q('3200'), thbReceived: q('3400'), gainThb: q('200'),
+      lots: [{ sourceId: 'L1', usd: q('100'), thbCost: q('3200') }] }]);
+    expect(l.usdLots).toEqual([]);
+  });
+
+  it('split keeps total cost', () => {
+    const l = computeLedger([
+      fxBuy('1000', '32000', '32'),
+      ev({ kind: 'buy', ...AAPL, shares: '2', price: '50' }),
+      ev({ kind: 'split', ...AAPL, ratioFrom: '1', ratioTo: '10' }),
+      ev({ kind: 'sell', ...AAPL, shares: '10', price: '6', rate: '32', rateSource: 'slip' }),
+    ], noRate);
+    expect(l.realized[0].costNative).toEqual(q('50'));
+    expect(l.holdings[0]).toMatchObject({ shares: q('10'), costNative: q('50'), costThb: q('1600') });
+  });
+
+  it('free share has zero cost', () => {
+    const l = computeLedger([
+      fxBuy('100', '3200', '32'),
+      ev({ kind: 'buy', ...AAPL, shares: '1', price: '100' }),
+      ev({ kind: 'free_share', ...AAPL, shares: '0.5' }),
+    ], noRate);
+    expect(l.holdings[0]).toMatchObject({ shares: q('1.5'), costNative: q('100'), costThb: q('3200'), freeShares: q('0.5') });
+    const only = computeLedger([ev({ kind: 'free_share', ...AAPL, shares: '0.5' })], noRate);
+    expect(only.holdings[0]).toMatchObject({ shares: q('0.5'), costNative: q(0), costThb: q(0), freeShares: q('0.5') });
+    expect(only.warnings).toEqual([]);
+  });
+
+  it('missing fx lot warns and uses daily rate', () => {
+    const l = computeLedger([
+      fxBuy('100', '3200', '32'),
+      ev({ id: 'B', kind: 'buy', ...AAPL, shares: '1.5', price: '100' }),
+    ], () => '35');
+    expect(l.holdings[0].costThb).toEqual(q('4950'));
+    expect(l.warnings).toEqual([{ eventId: 'B', code: 'missing_fx' }]);
+    expect(l.usdLots).toEqual([]);
+  });
+
+  it('oversell warns and never goes negative', () => {
+    const l = computeLedger([
+      fxBuy('100', '3200', '32'),
+      ev({ kind: 'buy', ...AAPL, shares: '1', price: '100' }),
+      ev({ id: 'S', kind: 'sell', ...AAPL, shares: '2', price: '120', rate: '32', rateSource: 'slip' }),
+    ], noRate);
+    expect(l.warnings).toEqual([{ eventId: 'S', code: 'oversell' }]);
+    expect(l.holdings).toEqual([]);
+    expect(l.realized[0]).toMatchObject({ proceedsNative: q('240'), costNative: q('100'), gainNative: q('140') });
+  });
+
+  it('order-independent', () => {
+    const evs = [
+      fxBuy('100', '3200', '32', { date: '2026-12-01' }),
+      fxBuy('200', '7000', '35', { date: '2026-12-02' }),
+      ev({ kind: 'buy', ...AAPL, date: '2026-12-03', shares: '1.2', price: '150' }),
+      ev({ kind: 'sell', ...AAPL, date: '2026-12-05', shares: '0.4', price: '160', commission: '0.5', feeCurrency: 'USD', rate: '34', rateSource: 'slip' }),
+      ev({ kind: 'dividend', ...AAPL, date: '2026-12-04', gross: '1', whtRate: '0.15', rate: '33', rateSource: 'slip' }),
+      ev({ kind: 'fx_sell', date: '2026-12-06', usd: '50', thb: '1700', rate: '34', rateSource: 'slip' }),
+      ev({ kind: 'buy', market: 'TH', symbol: 'PTT', date: '2026-12-02', shares: '100', price: '33.50' }),
+    ];
+    const a = computeLedger(evs, () => '33');
+    const b = computeLedger([...evs].reverse(), () => '33');
+    const c = computeLedger([evs[3], evs[0], evs[6], evs[2], evs[5], evs[1], evs[4]], () => '33');
+    expect(b).toEqual(a);
+    expect(c).toEqual(a);
+  });
+
+  it('selling all shares in 3 parts removes exactly the total cost', () => {
+    const l = computeLedger([
+      fxBuy('100', '3250', '32.5'),
+      ev({ kind: 'buy', ...AAPL, shares: '0.0153334', price: '186.52' }),
+      ev({ kind: 'sell', ...AAPL, shares: '0.005', price: '190', rate: '33', rateSource: 'slip' }),
+      ev({ kind: 'sell', ...AAPL, shares: '0.005', price: '191', rate: '33', rateSource: 'slip' }),
+      ev({ kind: 'sell', ...AAPL, shares: '0.0053334', price: '192', rate: '33', rateSource: 'slip' }),
+    ], noRate);
+    expect(l.realized).toHaveLength(3);
+    expect(sum(l.realized.map(r => r.costNative))).toEqual(q('2.859985768'));
+    expect(sum(l.realized.map(r => r.costThb))).toEqual(q('92.94953746'));
+    expect(l.holdings).toEqual([]);
+  });
+
+  it('slip amount wins over price x shares and warns on mismatch', () => {
+    const close = computeLedger([
+      fxBuy('100', '3200', '32'),
+      ev({ kind: 'buy', ...AAPL, shares: '0.0153334', price: '186.52', amount: '2.86' }),
+    ], noRate);
+    expect(close.holdings[0].costNative).toEqual(q('2.86'));
+    expect(close.warnings).toEqual([]);
+    const far = computeLedger([
+      fxBuy('100', '3200', '32'),
+      ev({ id: 'B', kind: 'buy', ...AAPL, shares: '0.0153334', price: '186.52', amount: '2.90' }),
+    ], noRate);
+    expect(far.holdings[0].costNative).toEqual(q('2.90'));
+    expect(far.holdings[0].costThb).toEqual(q('92.8'));
+    expect(far.warnings).toEqual([{ eventId: 'B', code: 'amount_mismatch' }]);
+  });
+
+  it('TH trades need no fx', () => {
+    const l = computeLedger([
+      ev({ kind: 'buy', market: 'TH', symbol: 'PTT', shares: '100', price: '33.50', commission: '5.36', vat: '0.38', feeCurrency: 'THB' }),
+    ], noRate);
+    expect(l.holdings[0]).toMatchObject({ market: 'TH', symbol: 'PTT', shares: q('100'), costNative: q('3355.74'), costThb: q('3355.74') });
+    expect(l.usdLots).toEqual([]);
+    expect(l.warnings).toEqual([]);
+    expect(l.feesThb).toEqual([{ date: '2026-12-01', thb: q('5.74') }]);
+  });
+
+  it('dividend net-only slip is marked estimated', () => {
+    const l = computeLedger([
+      ev({ id: 'D', kind: 'dividend', ...AAPL, net: '8.5', whtRate: '0.15' }),
+    ], () => '34');
+    expect(l.dividends).toEqual([{ eventId: 'D', date: '2026-12-01', market: 'US', symbol: 'NASDAQ:AAPL',
+      gross: q('10'), wht: q('1.5'), net: q('8.5'), grossThb: q('340'), whtThb: q('51'), netThb: q('289'), estimated: true }]);
+    expect(l.usdLots).toEqual([{ sourceId: 'D', date: '2026-12-01', usdLeft: q('8.5'), thbCostLeft: q('289'), estimated: true }]);
+    expect(l.warnings).toEqual([{ eventId: 'D', code: 'rate_estimated' }]);
+  });
+
+  it('fees in a different currency are converted with the event rate', () => {
+    const l = computeLedger([
+      fxBuy('100', '3200', '32'),
+      ev({ kind: 'buy', ...AAPL, shares: '1', price: '100', commission: '32', feeCurrency: 'THB', rate: '32', rateSource: 'slip' }),
+    ], noRate);
+    expect(l.holdings[0]).toMatchObject({ costNative: q('101'), costThb: q('3232') });
+    expect(l.feesThb).toEqual([{ date: '2026-12-01', thb: q('32') }]);
+    expect(l.warnings).toEqual([]);
+  });
+
+  it('missing rate leaves THB out and warns, never guesses', () => {
+    const l = computeLedger([
+      fxBuy('100', '3200', '32'),
+      ev({ kind: 'buy', ...AAPL, shares: '1', price: '100' }),
+      ev({ id: 'S', kind: 'sell', ...AAPL, shares: '1', price: '120' }),
+      ev({ id: 'B2', kind: 'buy', ...AAPL, shares: '1', price: '60' }),
+    ], noRate);
+    expect(l.realized[0]).toMatchObject({ proceedsNative: q('120'), gainNative: q('20'), costThb: q('3200'), proceedsThb: null, gainThb: null });
+    expect(l.usdLots).toEqual([{ sourceId: 'S', date: '2026-12-01', usdLeft: q('60'), thbCostLeft: null, estimated: true }]);
+    expect(l.holdings[0]).toMatchObject({ costNative: q('60'), costThb: q(0), costThbIncomplete: true });
+    expect(l.warnings).toEqual([{ eventId: 'S', code: 'missing_rate' }, { eventId: 'B2', code: 'missing_rate' }]);
+  });
+
+  it('TH dividend with WHT 10%', () => {
+    const l = computeLedger([
+      ev({ id: 'D', kind: 'dividend', market: 'TH', symbol: 'PTT', gross: '100', whtRate: '0.10' }),
+    ], noRate);
+    expect(l.dividends).toEqual([{ eventId: 'D', date: '2026-12-01', market: 'TH', symbol: 'PTT',
+      gross: q('100'), wht: q('10'), net: q('90'), grossThb: q('100'), whtThb: q('10'), netThb: q('90'), estimated: false }]);
+    expect(l.usdLots).toEqual([]);
+    expect(l.warnings).toEqual([]);
+  });
+
+  it('determinism with equal dates and createdAt (ties broken by id)', () => {
+    const t = '2026-12-01T00:00:00';
+    const evs = [
+      ev({ id: 'a', kind: 'fx_buy', usd: '100', thb: '3200', rate: '32', createdAt: t }),
+      ev({ id: 'b', kind: 'fx_buy', usd: '100', thb: '3500', rate: '35', createdAt: t }),
+      ev({ id: 'c', kind: 'buy', ...AAPL, shares: '1.5', price: '100', createdAt: t }),
+    ];
+    const x = computeLedger(evs, noRate);
+    const y = computeLedger([evs[2], evs[1], evs[0]], noRate);
+    expect(x.holdings[0].costThb).toEqual(q('4950'));
+    expect(y).toEqual(x);
+  });
+
+  it('skips deleted events; deposit/withdraw change nothing', () => {
+    const l = computeLedger([
+      fxBuy('100', '3200', '32', { deleted: true }),
+      ev({ kind: 'deposit', thb: '5000', walletId: 'w1' }),
+      ev({ kind: 'withdraw', thb: '1000', walletId: 'w1' }),
+    ], noRate);
+    expect(l.usdLots).toEqual([]);
+    expect(l.holdings).toEqual([]);
+    expect(l.warnings).toEqual([]);
+  });
+});
