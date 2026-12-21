@@ -1,0 +1,108 @@
+import { friendBalances } from '../core/friends';
+import { formatBaht } from '../core/money';
+import { monthStatus } from '../core/month';
+import { bkkDate, firstMonthKey } from '../core/time';
+import type { AppState, Tx } from '../core/types';
+import { weekStatus } from '../core/week';
+import { getConfig } from '../data/api';
+import { online, outboxCount, state, syncError } from '../data/store';
+import { navigate } from './router';
+import { configVersion, Setup } from './Setup';
+import { strings, t } from './strings';
+
+function FieldStrip() {
+  return (
+    <svg class="field-strip" viewBox="0 0 320 48" preserveAspectRatio="none" aria-hidden="true" focusable="false">
+      <path d="M0 14 C40 4 80 24 120 14 S200 4 240 14 S300 22 320 12 V48 H0Z" fill="#EADBB8" />
+      <path d="M0 24 C40 14 80 34 120 24 S200 14 240 24 S300 32 320 22 V48 H0Z" fill="#D8C08A" />
+      <path d="M0 34 C40 24 80 44 120 34 S200 24 240 34 S300 42 320 32 V48 H0Z" fill="#2F5E43" fill-opacity="0.85" />
+    </svg>
+  );
+}
+
+function dueText(dueDay: number, today: string): string {
+  const diff = dueDay - Number(today.slice(8, 10));
+  return diff > 0 ? t('dueIn', diff) : diff === 0 ? t('dueToday') : t('duePassed');
+}
+
+function txTitle(tx: Tx, s: AppState): string {
+  return tx.merchant || s.categories.find((c) => c.id === tx.categoryId)?.name || strings.txKind[tx.kind] || tx.kind;
+}
+
+function SyncStatus() {
+  const n = outboxCount.value;
+  const text = syncError.value && n > 0 ? t('syncError') : !online.value ? t('syncOffline') : n > 0 ? t('syncPending', n) : t('syncDone');
+  return <p class="sync" role="status">{text}</p>;
+}
+
+export function Home() {
+  void configVersion.value; // ให้วาดใหม่หลัง Setup เสร็จ
+  if (!getConfig()) return <Setup />;
+  const s = state.value;
+  if (!s) return <main class="page"><p class="muted">{t('loading')}</p></main>;
+
+  const now = new Date();
+  const today = bkkDate(now);
+  const w = weekStatus(s, now);
+  const m = monthStatus(s, now);
+  const bal = Object.values(friendBalances(s));
+  const owedToMe = bal.reduce((a, b) => a + Math.max(b.net, 0), 0);
+  const iOwe = bal.reduce((a, b) => a + Math.max(-b.net, 0), 0);
+  const pending = s.pending.filter((p) => p.status === 'pending').length;
+  const todays = s.txs.filter((x) => x.date === today && !x.deleted);
+  const over = w.shown < 0;
+  const firstMonth = Number(firstMonthKey(s.settings.startDate).slice(5, 7));
+
+  return (
+    <main class="page home">
+      <SyncStatus />
+
+      <section class="hero" aria-labelledby="hero-label">
+        <p id="hero-label" class="hero-label">{t('todayLeft')}</p>
+        <p class={`hero-num ${over ? 'is-over' : w.color === 'orange' ? 'is-warn' : ''}`} data-testid="shown">{formatBaht(w.shown)}</p>
+        <p class="hero-line">{over ? t('overLine', formatBaht(-w.shown)) : t('todayLine', formatBaht(w.spentToday), formatBaht(w.todayBudget))}</p>
+        <FieldStrip />
+        <p class="hero-week">{t('weekLeft', formatBaht(w.weekRemaining), w.daysLeft)}</p>
+      </section>
+
+      <section class="cards">
+        {(owedToMe > 0 || iOwe > 0) && (
+          <a class="card" href="#/friends"><span aria-hidden="true">👥</span><span>{t('friendsCard', formatBaht(owedToMe), formatBaht(iOwe))}</span></a>
+        )}
+        {m.unpaid.length > 0 && (
+          <a class="card card-col" href="#/bills">
+            <span><span aria-hidden="true">📅 </span>{t('billsCard', m.unpaid.length, formatBaht(m.billsUnpaidEstimate))}</span>
+            {m.unpaid.slice(0, 3).map((b) => (
+              <span class="muted small" key={b.id}>{t('billRow', b.name, formatBaht(b.estimate), dueText(b.dueDay, today))}</span>
+            ))}
+          </a>
+        )}
+        <div class="card">
+          <span aria-hidden="true">💼</span>
+          <span>{m.started ? t('salaryLeft', formatBaht(m.remaining)) : t('salaryNotStarted', `1 ${strings.monthShort[firstMonth - 1]}`)}</span>
+        </div>
+        {pending > 0 && (
+          <a class="card" href="#/pending"><span aria-hidden="true">📥</span><span>{t('pendingCard', pending)}</span></a>
+        )}
+      </section>
+
+      <section aria-labelledby="today-h">
+        <h2 id="today-h" class="section-title">{t('todayTxs')}</h2>
+        {todays.length === 0 ? (
+          <p class="muted">{t('noTxToday')}</p>
+        ) : (
+          <ul class="rows">
+            {todays.map((x) => (
+              <li class="row" key={x.id}>
+                <span>{txTitle(x, s)}</span>
+                <span class={x.kind === 'income' ? 'good' : ''}>{(x.kind === 'income' ? '+' : '') + formatBaht(x.amount)}</span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+
+      <button type="button" class="fab" aria-label={t('addTx')} onClick={() => navigate('#/add')}>+</button>
+    </main>
+  );
+}

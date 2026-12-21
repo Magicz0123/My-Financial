@@ -17,8 +17,8 @@ export default defineConfig({
         lang: 'th',
         start_url: './',
         scope: './',
-        theme_color: '#0f766e',
-        background_color: '#ffffff',
+        theme_color: '#F5EEDF',
+        background_color: '#F5EEDF',
         icons: [
           { src: 'icon-192.png', sizes: '192x192', type: 'image/png' },
           { src: 'icon-512.png', sizes: '512x512', type: 'image/png' },

@@ -1,0 +1,129 @@
+import { signal } from '@preact/signals';
+import { useState } from 'preact/hooks';
+import { formatBaht, parseBaht } from '../core/money';
+import { bkkDate } from '../core/time';
+import type { Wallet, WalletRole, WalletType } from '../core/types';
+import { newId, save, saveSetting, sync } from '../data/store';
+import { strings, t } from './strings';
+
+/** เพิ่มค่าเมื่อ Setup เสร็จ เพื่อให้ Home วาดใหม่ (config อยู่ใน localStorage ซึ่งไม่ใช่ signal) */
+export const configVersion = signal(0);
+
+interface Row { key: string; name: string; type: WalletType; role: WalletRole; opening: string }
+const d = strings.walletDefaults;
+const defaultRows = (): Row[] => [
+  { key: newId(), name: d.cash, type: 'cash', role: 'normal', opening: '' },
+  { key: newId(), name: d.bank, type: 'bank', role: 'normal', opening: '' },
+  { key: newId(), name: d.savings, type: 'bank', role: 'savings', opening: '' },
+  { key: newId(), name: d.extra, type: 'ewallet', role: 'extra', opening: '' },
+];
+
+export function Setup() {
+  const [apiUrl, setApiUrl] = useState('');
+  const [token, setToken] = useState('');
+  const [ceiling, setCeiling] = useState('');
+  const [salary, setSalary] = useState('');
+  const [rows, setRows] = useState<Row[]>(defaultRows);
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const today = bkkDate(new Date());
+
+  const patch = (key: string, p: Partial<Row>) => setRows((rs) => rs.map((r) => (r.key === key ? { ...r, ...p } : r)));
+
+  async function submit(e: Event) {
+    e.preventDefault();
+    const fail = (m: string) => setError(m);
+    if (!/^https:\/\/\S+$/.test(apiUrl.trim())) return fail(t('errUrl'));
+    if (!token.trim()) return fail(t('errToken'));
+    const weekly = parseBaht(ceiling);
+    if (weekly === null) return fail(t('errCeiling'));
+    const sal = parseBaht(salary, { allowZero: true });
+    if (sal === null) return fail(t('errSalary'));
+    if (rows.some((r) => !r.name.trim())) return fail(t('errWalletName'));
+    const wallets: Wallet[] = [];
+    for (const r of rows) {
+      const opening = r.opening.trim() === '' ? 0 : parseBaht(r.opening, { allowZero: true });
+      if (opening === null) return fail(t('errOpening'));
+      wallets.push({ id: newId(), name: r.name.trim(), type: r.type, role: r.role, openingBalance: opening });
+    }
+    if (!wallets.some((w) => w.role === 'normal')) return fail(t('errNoNormal'));
+
+    setBusy(true); setError('');
+    try {
+      localStorage.setItem('fin.apiUrl', apiUrl.trim());
+      localStorage.setItem('fin.token', token.trim());
+      await saveSetting('weeklyCeiling', weekly);
+      await saveSetting('expectedSalary', sal);
+      await saveSetting('startDate', today);
+      const sav = wallets.find((w) => w.role === 'savings');
+      const ext = wallets.find((w) => w.role === 'extra');
+      if (sav) await saveSetting('savingsWalletId', sav.id);
+      if (ext) await saveSetting('extraWalletId', ext.id);
+      for (const w of wallets) await save('wallets', w);
+      configVersion.value += 1;
+      void sync().catch(() => {});
+    } catch {
+      setError(t('errSave'));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <main class="page setup">
+      <h1 class="title">{t('setupTitle')}</h1>
+      <p class="muted">{t('setupIntro')}</p>
+      <form onSubmit={submit} noValidate>
+        <fieldset>
+          <legend>{t('setupConnect')}</legend>
+          <label class="field">{t('apiUrl')}
+            <input type="url" inputMode="url" autoComplete="off" value={apiUrl} onInput={(e) => setApiUrl((e.target as HTMLInputElement).value)} />
+          </label>
+          <label class="field">{t('token')}
+            <input type="password" autoComplete="off" value={token} onInput={(e) => setToken((e.target as HTMLInputElement).value)} />
+          </label>
+        </fieldset>
+
+        <fieldset>
+          <legend>{t('setupBudget')}</legend>
+          <label class="field">{t('weeklyCeiling')}
+            <input inputMode="decimal" value={ceiling} onInput={(e) => setCeiling((e.target as HTMLInputElement).value)} />
+          </label>
+          <label class="field">{t('expectedSalary')}
+            <input inputMode="decimal" value={salary} onInput={(e) => setSalary((e.target as HTMLInputElement).value)} />
+          </label>
+          <p class="muted small">{t('startDate', today)}</p>
+        </fieldset>
+
+        <fieldset>
+          <legend>{t('setupWallets')}</legend>
+          {rows.map((r) => (
+            <div class="wallet-row" key={r.key}>
+              <label class="field">{t('walletName')}
+                <input value={r.name} onInput={(e) => patch(r.key, { name: (e.target as HTMLInputElement).value })} />
+              </label>
+              <label class="field">{t('walletType')}
+                <select value={r.type} onChange={(e) => patch(r.key, { type: (e.target as HTMLSelectElement).value as WalletType })}>
+                  {(Object.keys(strings.walletTypes) as WalletType[]).map((k) => <option value={k} key={k}>{strings.walletTypes[k]}</option>)}
+                </select>
+              </label>
+              <label class="field">{t('walletRole')}
+                <select value={r.role} onChange={(e) => patch(r.key, { role: (e.target as HTMLSelectElement).value as WalletRole })}>
+                  {(Object.keys(strings.walletRoles) as WalletRole[]).map((k) => <option value={k} key={k}>{strings.walletRoles[k]}</option>)}
+                </select>
+              </label>
+              <label class="field">{t('walletOpening')}
+                <input inputMode="decimal" placeholder={formatBaht(0)} value={r.opening} onInput={(e) => patch(r.key, { opening: (e.target as HTMLInputElement).value })} />
+              </label>
+              <button type="button" class="btn-quiet" onClick={() => setRows((rs) => rs.filter((x) => x.key !== r.key))}>{t('walletRemove', r.name || '')}</button>
+            </div>
+          ))}
+          <button type="button" class="btn-quiet" onClick={() => setRows((rs) => [...rs, { key: newId(), name: '', type: 'cash', role: 'normal', opening: '' }])}>{t('walletAdd')}</button>
+        </fieldset>
+
+        {error && <p class="error" role="alert">{error}</p>}
+        <button type="submit" class="btn" disabled={busy}>{busy ? t('setupSaving') : t('setupSubmit')}</button>
+      </form>
+    </main>
+  );
+}
