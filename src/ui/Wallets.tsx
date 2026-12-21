@@ -1,0 +1,173 @@
+import { useRef, useState } from 'preact/hooks';
+import { formatBaht, parseBaht } from '../core/money';
+import { bkkDate } from '../core/time';
+import type { Wallet, WalletType } from '../core/types';
+import { makeAdjustment, spendableTotal, walletBalance } from '../core/wallets';
+import { newId, save, saveTx, state } from '../data/store';
+import { strings, t } from './strings';
+
+type Panel = { kind: 'reconcile' | 'topup' | 'edit'; id: string } | { kind: 'add' } | null;
+const bahtText = (s: number) => String(s / 100).replace(/\.(\d)$/, '.$10');
+
+export function Wallets() {
+  const s = state.value;
+  const busyRef = useRef(false);
+  const [panel, setPanel] = useState<Panel>(null);
+  const [text, setText] = useState('');
+  const [toId, setToId] = useState('');
+  const [name, setName] = useState('');
+  const [wtype, setWtype] = useState<WalletType>('bank');
+  const [bank, setBank] = useState('');
+  const [hints, setHints] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState('');
+  const [error, setError] = useState('');
+
+  if (!s) return <main class="page"><p class="muted">{t('loading')}</p></main>;
+  const wallets = s.wallets.filter((w) => !w.archived);
+  const normals = wallets.filter((w) => w.role === 'normal');
+
+  const open = (p: Panel, init: { text?: string; w?: Wallet } = {}) => {
+    setPanel(p); setMsg(''); setError(''); setText(init.text ?? '');
+    setName(init.w?.name ?? ''); setWtype(init.w?.type ?? 'bank'); setBank(init.w?.bank ?? ''); setHints(init.w?.accountHints ?? '');
+    setToId(normals[0]?.id ?? '');
+  };
+
+  // กันกดซ้ำก่อน await ทุกครั้ง
+  async function run(fn: () => Promise<void>) {
+    if (busyRef.current) return;
+    busyRef.current = true; setBusy(true); setError('');
+    try { await fn(); } catch { setError(t('walletErr')); } finally { busyRef.current = false; setBusy(false); }
+  }
+
+  const reconcile = (w: Wallet) => {
+    const actual = parseBaht(text, { allowZero: true });
+    if (actual === null) { setMsg(t('walletReconcileBad')); return; }
+    setMsg('');
+    return run(async () => {
+      const tx = makeAdjustment(state.value!, w.id, actual, new Date(), newId);
+      if (!tx) { setMsg(t('walletReconcileSame')); return; }
+      await saveTx(tx);
+      setPanel(null);
+    });
+  };
+
+  const topup = (w: Wallet) => {
+    const amount = parseBaht(text);
+    const dest = normals.some((x) => x.id === toId) ? toId : normals[0]?.id;
+    if (amount === null || !dest) { setMsg(t('walletBadAmount')); return; }
+    setMsg('');
+    return run(async () => {
+      await saveTx({ id: newId(), createdAt: new Date().toISOString(), date: bkkDate(new Date()), kind: 'topup', amount, walletId: w.id, toWalletId: dest });
+      setPanel(null);
+    });
+  };
+
+  const saveWallet = (existing?: Wallet) => {
+    const n = name.trim();
+    const opening = parseBaht(text, { allowZero: true });
+    if (!n) { setMsg(t('walletBadName')); return; }
+    if (opening === null) { setMsg(t('walletBadOpening')); return; }
+    setMsg('');
+    return run(async () => {
+      const row: Wallet = {
+        ...(existing ?? { id: newId(), role: 'normal' as const }),
+        name: n, type: wtype, openingBalance: opening,
+        bank: bank.trim() || undefined, accountHints: hints.trim() || undefined,
+      };
+      if (!row.bank) delete row.bank;
+      if (!row.accountHints) delete row.accountHints;
+      await save('wallets', row);
+      setPanel(null);
+    });
+  };
+
+  const field = (label: string, value: string, onInput: (v: string) => void, numeric = false) => (
+    <label class="field">{label}
+      <input type="text" inputMode={numeric ? 'decimal' : undefined} autoComplete="off" value={value} onInput={(e) => onInput((e.currentTarget as HTMLInputElement).value)} />
+    </label>
+  );
+  const status = (<>
+    {msg && <p class="muted small" role="status">{msg}</p>}
+    {error && <p class="error" role="alert">{error}</p>}
+  </>);
+  const walletForm = (existing?: Wallet) => (
+    <section class="qa-panel">
+      {field(t('wlName'), name, setName)}
+      <label class="field">{t('wlType')}
+        <select value={wtype} onChange={(e) => setWtype((e.currentTarget as HTMLSelectElement).value as WalletType)}>
+          {(['cash', 'bank', 'ewallet'] as WalletType[]).map((k) => <option key={k} value={k}>{strings.wlTypes[k]}</option>)}
+        </select>
+      </label>
+      {field(t('walletBank'), bank, setBank)}
+      {field(t('walletHints'), hints, setHints)}
+      {field(t('wlOpening'), text, setText, true)}
+      {status}
+      <button type="button" class="btn" disabled={busy} onClick={() => saveWallet(existing)}>{t('walletSave')}</button>
+      <button type="button" class="btn-quiet" onClick={() => setPanel(null)}>{t('walletCancel')}</button>
+    </section>
+  );
+
+  return (
+    <main class="page">
+      <div class="qa-head">
+        <h1 class="title">{t('walletsTitle')}</h1>
+        <a class="btn-quiet" href="#/" aria-label={t('qaClose')}>✕</a>
+      </div>
+      <p class="hero-line">{t('walletSpendable', formatBaht(spendableTotal(s)))}</p>
+
+      {wallets.length === 0 && <p class="muted">{t('walletNoWallets')}</p>}
+      <div class="rows">
+        {wallets.map((w) => {
+          const bal = walletBalance(s, w.id);
+          const here = panel && 'id' in panel && panel.id === w.id ? panel.kind : null;
+          return (
+            <div key={w.id} class="wallet-row">
+              <div class="row">
+                <span>
+                  <strong>{w.name}</strong>
+                  <span class="muted small"> · {strings.wlRoles[w.role]}{w.bank ? ` · ${w.bank}` : ''}{w.accountHints ? ` ${w.accountHints}` : ''}</span>
+                </span>
+                <span class={bal < 0 ? 'amt-over' : ''}>{bal < 0 ? t('walletNegative', formatBaht(bal)) : formatBaht(bal)}</span>
+              </div>
+              {here === null && (
+                <div class="qa-chips">
+                  <button type="button" class="btn-quiet" onClick={() => open({ kind: 'reconcile', id: w.id })}>{t('walletReconcile')}</button>
+                  {w.role === 'extra' && <button type="button" class="btn-quiet" onClick={() => open({ kind: 'topup', id: w.id })}>{t('walletTopup')}</button>}
+                  <button type="button" class="btn-quiet" onClick={() => open({ kind: 'edit', id: w.id }, { w, text: bahtText(w.openingBalance) })}>{t('walletEdit')}</button>
+                </div>
+              )}
+              {here === 'reconcile' && (
+                <section class="qa-panel">
+                  {field(t('walletReconcileActual'), text, setText, true)}
+                  {status}
+                  <button type="button" class="btn" disabled={busy} onClick={() => reconcile(w)}>{t('walletReconcileSave')}</button>
+                  <button type="button" class="btn-quiet" onClick={() => setPanel(null)}>{t('walletCancel')}</button>
+                </section>
+              )}
+              {here === 'topup' && (
+                <section class="qa-panel">
+                  {field(t('walletTopupAmount'), text, setText, true)}
+                  <label class="field">{t('walletTopupTo')}
+                    <select value={toId} onChange={(e) => setToId((e.currentTarget as HTMLSelectElement).value)}>
+                      {normals.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}
+                    </select>
+                  </label>
+                  {status}
+                  <button type="button" class="btn" disabled={busy} onClick={() => topup(w)}>{t('walletTopupGo')}</button>
+                  <button type="button" class="btn-quiet" onClick={() => setPanel(null)}>{t('walletCancel')}</button>
+                </section>
+              )}
+              {here === 'edit' && walletForm(w)}
+            </div>
+          );
+        })}
+      </div>
+
+      {panel?.kind === 'add' ? walletForm() : (
+        <button type="button" class="btn-quiet" onClick={() => open({ kind: 'add' }, { text: '' })}>{t('wlAdd')}</button>
+      )}
+      <p><a class="btn-quiet" href="#/">{t('backHome')}</a></p>
+    </main>
+  );
+}
