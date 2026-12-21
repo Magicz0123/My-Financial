@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { bkkDate, addDays, dayOfWeek, weekStartOf, daysLeftInWeek, monthKey, monthStart, nextMonthKey, firstMonthKey } from './time';
+import { bkkDate, addDays, dayOfWeek, weekStartOf, daysLeftInWeek, monthKey, monthStart, nextMonthKey, firstMonthKey, isDateStr } from './time';
 
 describe('time (Asia/Bangkok, machine-TZ independent)', () => {
   it('bkkDate', () => {
@@ -26,5 +26,11 @@ describe('time (Asia/Bangkok, machine-TZ independent)', () => {
     expect(nextMonthKey('2027-01')).toBe('2027-02');
     expect(firstMonthKey('2026-12-21')).toBe('2027-01');
     expect(firstMonthKey('2027-02-01')).toBe('2027-02');
+  });
+  it('isDateStr', () => {
+    expect(isDateStr('2027-01-01')).toBe(true);
+    expect(isDateStr('2027-02-30')).toBe(false);
+    expect(isDateStr('')).toBe(false);
+    expect(isDateStr('2027-1-1')).toBe(false);
   });
 });

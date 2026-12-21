@@ -11,6 +11,10 @@ function fromUtcMs(ms: number): DateStr {
   return `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, '0')}-${String(dt.getUTCDate()).padStart(2, '0')}`;
 }
 
+/** 'YYYY-MM-DD' ที่เป็นวันจริงในปฏิทิน */
+export function isDateStr(d: string): boolean {
+  return /^\d{4}-\d{2}-\d{2}$/.test(d) && fromUtcMs(toUtcMs(d)) === d;
+}
 /** วันที่ตามเวลาไทย (UTC+7) ไม่พึ่ง timezone ของเครื่อง */
 export function bkkDate(now: Date): DateStr {
   return fromUtcMs(now.getTime() + 7 * 3600e3);

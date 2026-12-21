@@ -77,4 +77,12 @@ describe('weekRows / weekStatus', () => {
     expect(r.spent).toBe(0);
     expect(r.budget).toBe(153000);
   });
+  it('a future startDate (Fri 1 Jan) prorates its first week to 2/7 and ignores earlier entries', () => {
+    const s = { ...mk([tx('2026-12-21', 'expense', 500000)]), settings: { ...mk().settings, startDate: '2027-01-01' } };
+    expect(weekRows(s, '2027-01-02')).toEqual([
+      { weekStart: '2026-12-27', base: 60000, savings: 9000, carryIn: 0, topup: 0, budget: 51000, spent: 0, leftover: 51000 },
+    ]);
+    const st = weekStatus(s, at('2026-12-21')); // before start: treated as the start day
+    expect(st).toMatchObject({ weekStart: '2026-12-27', budget: 51000, spentToday: 0, daysLeft: 2, todayBudget: 25500 });
+  });
 });
