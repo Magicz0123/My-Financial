@@ -15,7 +15,7 @@ const mk = (o: Partial<AppState> = {}, overrides: Record<string, number> = {}): 
   overrides, wallets: [], categories: [], txs: [], friends: [], bills: [], pending: [], ...o,
 });
 let k = 0;
-const newId = () => `p${++k}`;
+const newId = () => `p${++k}`; // pendingForIncome
 
 describe('monthStatus / monthRows', () => {
   it('before first month only shows unpaid bills of current month', () => {
@@ -65,25 +65,39 @@ describe('monthStatus / monthRows', () => {
 describe('dueLeftoverTransfers', () => {
   it('ended week with leftover yields one pending transfer, idempotent', () => {
     const s = mk();
-    const out = dueLeftoverTransfers(s, at('2026-12-28'), newId);
+    const out = dueLeftoverTransfers(s, at('2026-12-28'));
     expect(out).toHaveLength(1);
     expect(out[0]).toMatchObject({ key: 'leftover_week:2026-12-20', reason: 'leftover_week', toWalletId: 'sv', amount: 153000, status: 'pending' });
-    expect(dueLeftoverTransfers({ ...s, pending: out }, at('2026-12-28'), newId)).toEqual([]);
+    expect(dueLeftoverTransfers({ ...s, pending: out }, at('2026-12-28'))).toEqual([]);
+  });
+  it('two devices computing the same leftover produce the same row id', () => {
+    const a = dueLeftoverTransfers(mk(), at('2026-12-28'));
+    const b = dueLeftoverTransfers(mk(), at('2026-12-29'));
+    expect(a[0].id).toBe('lo-leftover_week:2026-12-20');
+    expect(b.map((p) => p.id)).toEqual(a.map((p) => p.id));
+  });
+  it('a future startDate creates no leftovers before it starts', () => {
+    const s = mk({ settings: { ...mk().settings, startDate: '2027-01-01' } });
+    expect(dueLeftoverTransfers(s, at('2026-12-28'))).toEqual([]);
+    expect(dueLeftoverTransfers(s, at('2026-12-31'))).toEqual([]);
+    // first week (27 Dec–2 Jan) is prorated from 1 Jan: 2/7 of the ceiling
+    const out = dueLeftoverTransfers(s, at('2027-01-03'));
+    expect(out.map((p) => [p.key, p.amount])).toEqual([['leftover_week:2026-12-27', 60000 - 9000]]);
   });
   it('a cancelled leftover pending is not recreated', () => {
     const cancelled: PendingTransfer = { id: 'x', key: 'leftover_week:2026-12-20', reason: 'leftover_week', toWalletId: 'sv', amount: 1, status: 'cancelled', createdAt: '' };
-    expect(dueLeftoverTransfers(mk({ pending: [cancelled] }), at('2026-12-28'), newId)).toEqual([]);
+    expect(dueLeftoverTransfers(mk({ pending: [cancelled] }), at('2026-12-28'))).toEqual([]);
   });
   it('no pending for the current unfinished week', () => {
-    expect(dueLeftoverTransfers(mk(), at('2026-12-26'), newId)).toEqual([]);
+    expect(dueLeftoverTransfers(mk(), at('2026-12-26'))).toEqual([]);
   });
   it('ended month with leftover yields leftover_month pending', () => {
-    const out = dueLeftoverTransfers(mk(), at('2027-02-01'), newId).filter((p) => p.reason === 'leftover_month');
+    const out = dueLeftoverTransfers(mk(), at('2027-02-01')).filter((p) => p.reason === 'leftover_month');
     expect(out.map((p) => [p.key, p.amount])).toEqual([['leftover_month:2027-01', 2550000]]);
   });
   it('overspent week yields nothing and carries', () => {
     const s = mk({ txs: [tx('2026-12-22', 200000)] });
-    expect(dueLeftoverTransfers(s, at('2026-12-28'), newId)).toEqual([]);
+    expect(dueLeftoverTransfers(s, at('2026-12-28'))).toEqual([]);
   });
 });
 
