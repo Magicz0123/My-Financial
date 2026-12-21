@@ -127,6 +127,18 @@ describe('store', () => {
     expect(q).toMatchObject({ status: 'done', amount: 15000 });
   });
 
+  it('editing an income into another kind cancels its open pendings; done ones stay', async () => {
+    await S.saveTx(income({ incomeKind: 'extra' }));
+    const extra = S.state.value!.pending.find((x) => x.key === 'extra_rest:tx1')!;
+    await S.save('pending', { ...extra, status: 'done' as const });
+    await S.saveTx(income({ kind: 'expense', incomeKind: undefined }));
+    const byKey = (k: string) => S.state.value!.pending.find((x) => x.key === k)!;
+    expect(byKey('savings15:tx1').status).toBe('cancelled');
+    expect(byKey('extra_rest:tx1').status).toBe('done');
+    await S.saveTx(income({ kind: 'transfer', incomeKind: undefined, toWalletId: 'w2' }));
+    expect(byKey('savings15:tx1').status).toBe('cancelled');
+  });
+
   it('rows still in outbox survive a pull', async () => {
     await S.saveTx(income());
     await S.save('friends', friend('f-new'));

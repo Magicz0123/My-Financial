@@ -98,9 +98,9 @@ export async function saveTx(tx: Tx): Promise<void> {
   const s = state.value ?? emptyState();
   const prev = s.txs.find((t) => t.id === tx.id);
   await save('txs', tx);
-  if (tx.kind !== 'income') return;
   const mine = s.pending.filter((p) => p.key.endsWith(`:${tx.id}`) && (p.reason === 'savings15' || p.reason === 'extra_rest'));
-  if (tx.deleted) {
+  // ลบ หรือแก้จากรายรับเป็นประเภทอื่น: ยกเลิกที่ยังรอโอน (ที่โอนแล้วคงไว้)
+  if (tx.deleted || tx.kind !== 'income') {
     for (const p of mine) if (p.status === 'pending') await save('pending', { ...p, status: 'cancelled' as const });
     return;
   }
