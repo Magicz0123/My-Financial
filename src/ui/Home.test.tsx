@@ -23,6 +23,8 @@ function baseState(over: Partial<AppState> = {}): AppState {
 const expense = (o: Partial<Tx> = {}): Tx => ({ id: 'e1', date: '2026-12-21', kind: 'expense', amount: 4500, walletId: 'w1', merchant: 'ข้าวมันไก่', createdAt: '2026-12-21T01:00:00Z', ...o });
 
 beforeEach(async () => {
+  await discardLocal().catch(() => {}); // เปิด DB ผ่าน store ก่อน (สร้าง schema)
+  { const raw: any = await (await import('idb')).openDB('fin'); await raw.clear('outbox'); raw.close(); } // ล้างคิวทุกชนิด (discardLocal ปฏิเสธคิวที่ไม่ใช่ของ Setup)
   await discardLocal();
   vi.useFakeTimers({ toFake: ['Date'] });
   vi.setSystemTime(NOW);
@@ -180,10 +182,21 @@ describe('Setup', () => {
   });
 
   it('failed attempt then remount then retry leaves exactly the new wallets', async () => {
-    (store.save as any).mockImplementationOnce(async () => { throw new Error('idb'); });
+    let n = 0;
+    const real = (store.save as any).getMockImplementation?.();
+    (store.save as any).mockImplementation(async (...a: any[]) => {
+      if (++n === 2) throw new Error('idb'); // กระเป๋าใบแรกถูกบันทึกแล้ว ใบที่สองล้ม
+      return real ? real(...a) : (await vi.importActual<any>('../data/store')).save(...a);
+    });
     const first = render(<Home />);
     fillValid(first); submit(first);
     await waitFor(() => expect(first.getByRole('alert').textContent).toContain('บันทึกไม่สำเร็จ'));
+    expect(store.outboxCount.value).toBe(0);
+    expect(state.value!.wallets).toEqual([]);
+    const idb: any = await (await import('idb')).openDB('fin');
+    expect(await idb.count('wallets')).toBe(0);
+    expect(await idb.count('outbox')).toBe(0);
+    idb.close();
     first.unmount();
     const q = render(<Home />); // key ใหม่ทั้งหมด
     fillValid(q); submit(q);
@@ -191,7 +204,9 @@ describe('Setup', () => {
     const ids = state.value!.wallets.map((w) => w.id);
     expect(ids).toHaveLength(4);
     expect(new Set(ids).size).toBe(4);
-    expect(store.outboxCount.value).toBeGreaterThan(0);
+    const idb2: any = await (await import('idb')).openDB('fin');
+    expect(await idb2.count('wallets')).toBe(4);
+    idb2.close();
   });
 
   it('failed attempt then adopt path sends no upsert', async () => {

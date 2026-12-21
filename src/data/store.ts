@@ -194,6 +194,8 @@ async function loadStateOnly() {
 /** ล้างข้อมูลในเครื่องทั้งหมดรวมคิวส่ง — ใช้เฉพาะหน้าตั้งค่าครั้งแรก (ยังไม่มี config จึงไม่มีข้อมูลจริงให้เสีย) เพื่อทิ้งเศษจากความพยายามที่ล้มเหลว */
 export async function discardLocal(): Promise<void> {
   const d = await db();
+  const queued: OutboxEntry[] = await d.getAll('outbox');
+  if (queued.some((e) => e.table !== 'wallets' && e.table !== 'settings' && e.table !== 'overrides')) throw new Error('unsynced data present');
   const tx = d.transaction([...TABLES, ...KV, 'outbox'], 'readwrite');
   for (const n of [...TABLES, ...KV, 'outbox']) await tx.objectStore(n).clear();
   await tx.done;

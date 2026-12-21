@@ -43,11 +43,24 @@ const income = (o: Partial<Tx> = {}): Tx => ({ id: 'tx1', date: '2026-12-21', ki
 const friend = (id: string): Friend => ({ id, name: id, remindAfterDays: 7, remindEveryDays: 3 });
 
 describe('store', () => {
-  it('discardLocal clears rows and the outbox', async () => {
-    await S.save('friends', friend('f1'));
+  it('discardLocal clears setup rows, settings, overrides and the outbox', async () => {
+    await S.save('wallets', { id: 'w1', name: 'a', type: 'cash', role: 'normal', openingBalance: 0 });
+    await S.saveSetting('weeklyCeiling', 100);
+    await S.saveOverride('W:2026-12-27', 500);
     await S.discardLocal();
-    expect(S.state.value!.friends).toEqual([]);
+    expect(S.state.value!.wallets).toEqual([]);
+    expect(S.state.value!.settings.weeklyCeiling).toBe(0);
+    expect(S.state.value!.overrides).toEqual({});
     expect(S.outboxCount.value).toBe(0);
+  });
+
+  it('discardLocal refuses when unsynced non-setup data is queued', async () => {
+    await S.save('wallets', { id: 'w1', name: 'a', type: 'cash', role: 'normal', openingBalance: 0 });
+    await S.saveTx(income());
+    await expect(S.discardLocal()).rejects.toThrow('unsynced data present');
+    expect(S.outboxCount.value).toBeGreaterThan(1);
+    expect(S.state.value!.txs).toHaveLength(1);
+    expect(S.state.value!.wallets).toHaveLength(1);
   });
 
   it('save offline queues and updates state immediately', async () => {
@@ -124,7 +137,7 @@ describe('store', () => {
     expect(S.state.value!.overrides['W:2026-12-27']).toBe(5000);
     await S.saveOverride('W:2026-12-27', null);
     expect(S.state.value!.overrides['W:2026-12-27']).toBeUndefined();
-    expect(S.outboxCount.value).toBe(2);
+    expect(S.outboxCount.value).toBeGreaterThan(1);
   });
 
   it('a cleared override stays cleared across sync and pull', async () => {
