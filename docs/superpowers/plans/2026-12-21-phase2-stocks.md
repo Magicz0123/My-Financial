@@ -6,7 +6,7 @@
 
 **Architecture:** รายการดิบ (`StockEvent`) เก็บใน IndexedDB + ชีต ผ่าน outbox/sync เดิม ตัวเลขทั้งหมดคำนวณใหม่จากรายการดิบด้วยฟังก์ชันบริสุทธิ์ใน `src/stocks/` (ก้อนดอลลาร์ FIFO + ต้นทุนหุ้นเฉลี่ย) Apps Script เพิ่ม 2 action: อ่านรูปสลิปด้วย Gemini (ผลไปกล่องรอตรวจ ไม่ลงบัญชีเอง) และอ่านแท็บราคา (`GOOGLEFINANCE`)
 
-**Tech Stack:** เหมือนเฟส 1 (Vite 5, TS, Preact 10, @preact/signals v1, idb, Vitest + jsdom + fake-indexeddb, Apps Script V8) + Gemini API (key ใน Script Properties) + `BigInt` สำหรับคูณหารความละเอียดสูง
+**Tech Stack:** เหมือนเฟส 1 (Vite 5, TS, Preact 10, @preact/signals v1, idb, Vitest + jsdom + fake-indexeddb, Apps Script V8) + Gemini API (key ใน Script Properties) + `BigInt` สำหรับทศนิยม/เศษส่วนแบบตรงเป๊ะ (ไม่เพิ่มไลบรารี)
 
 **Spec:** `docs/superpowers/specs/2026-12-21-stocks-design.md` (ต่อยอดจาก `2026-12-21-finance-pwa-design.md` — อ่านทั้งคู่)
 
@@ -15,7 +15,7 @@
 ## Global Constraints
 
 - ทุกข้อใน Global Constraints ของ `docs/superpowers/plans/2026-12-21-phase1-core.md` ยังใช้ (เวลาไทย, สตางค์, ไม่มี API key ใน PWA, UI ไทยผ่าน strings, ธีมป่าและทุ่งข้าวสาลี)
-- **ห้ามทศนิยมลอยในการคำนวณ**: บาท = สตางค์ (`Satang`), ดอลลาร์ = micro-USD (`MicroUsd`, 1e-6), จำนวนหุ้น = 1e-8 หุ้น (`ShareUnits`), อัตรา = บาทต่อ 1 ดอลลาร์ × 1e6 (`Rate6`); ผลหารปัดแบบ half-up ที่เดียวคือใน `mulDiv`
+- **ตัวเลขหุ้นตรงเป๊ะ ไม่ปัด** (สเปกหุ้นข้อ 2.4): จำนวนหุ้น ราคา ดอลลาร์ ค่าธรรมเนียม เรท เก็บเป็นสตริงทศนิยมตามสลิปทุกหลัก (`Dec`); ค่าที่คำนวณเป็นเศษส่วนแบบตรงเป๊ะ (`Q` = BigInt num/den) ห้าม float; **ปัดเฉพาะตอนแสดงผล** (`fmtQ`) — ต้นทุนเป็นดอลลาร์และบาทไม่ปัดเลย; เงินบาทของแอพหลักยังเป็นสตางค์
 - AI ไม่เขียน `stock_events` เอง — ผลอ่านสลิปไปที่ `stock_inbox` เท่านั้น ผู้ใช้ยืนยันแล้วจึงสร้าง event
 - ไม่มีสูตรในแท็บข้อมูลของชีต (ยกเว้นแท็บ `prices`)
 - หน้าภาษีแสดงตัวเลขอย่างเดียว ไม่คำนวณภาษีที่ต้องจ่าย มีข้อความ "ใช้ประกอบการยื่นภาษี ควรตรวจกับสรรพากรหรือนักบัญชี"
@@ -25,37 +25,41 @@
 
 1. **ป้อนสลิปไม่เรียงวัน / ป้อนซ้ำ** → ผลคำนวณต้องเท่ากับป้อนเรียงวัน และสลิปซ้ำต้องถูกเตือน — Task 2 (`order-independent`), Task 7 (`duplicate warning`)
 2. **สลิปแลกเงินหายบางใบ** (ซื้อหุ้นเกินดอลลาร์ที่มี) → ไม่ติดลบเงียบ ใช้เรทรายวันชั่วคราวพร้อมเตือน — Task 2
-3. **เศษหุ้นและเงินดอลลาร์ทศนิยม 6–8 ตำแหน่ง** สะสมหลายร้อยรายการต้องไม่คลาด — Task 1, Task 2
+3. **เศษหุ้น ~7 ตำแหน่ง × ราคา** สะสมหลายร้อยรายการต้องตรงเป๊ะ และขายครบทุกหุ้นแล้วต้นทุนที่ตัดออกรวม = ต้นทุนจริงพอดี — Task 1, Task 2
 4. **แตกหุ้นแล้วขายบางส่วน** ต้นทุนเฉลี่ยต้องถูก — Task 2
 5. **ราคา/เรทดึงไม่ได้ (#N/A)** → หน้าพอร์ตยังแสดงด้วยราคาล่าสุด + เวลา ไม่พัง — Task 8
 
 ---
 
-### Task 1: ชนิดข้อมูลและเลขความละเอียดคงที่
+### Task 1: ชนิดข้อมูลและเลขแบบตรงเป๊ะ
 
 **Files:** Create `src/stocks/types.ts`, `src/stocks/num.ts`, `src/stocks/num.test.ts`
 
 **Interfaces:**
 - Produces:
-  - `type MicroUsd = number; type ShareUnits = number; type Rate6 = number; type Market = 'US'|'TH'`
+  - `type Dec = string` — ทศนิยมตามสลิป เช่น `'0.0153334'` (ตรวจรูปแบบด้วย `parseDec`); `type Market = 'US'|'TH'`
+  - `interface Q { n: bigint; d: bigint }` — เศษส่วนแบบตรงเป๊ะ (d > 0, ทอนเป็นอย่างต่ำเสมอ)
+  - `parseDec(text: string): Dec | null` — ตัด comma/ช่องว่าง, รับเลขทศนิยมได้ไม่จำกัดหลัก, ไม่ใช่ตัวเลข → null
+  - `q(x: Dec | number | bigint): Q`, `add/sub/mul/div(a: Q, b: Q): Q`, `cmp(a: Q, b: Q): -1|0|1`, `isZero(a: Q)`
+  - `fmtQ(a: Q, places: number): string` — ปัด half-up **เพื่อแสดงผลเท่านั้น**; `qToDecExact(a: Q): Dec | null` (คืน null ถ้าไม่ใช่ทศนิยมจำกัด)
+  - `toSatangForBudget(a: Q): Satang` — ใช้เฉพาะตอนส่งยอดเข้าแอพหลัก (เช่นโอนเข้า Dime!) ปัด half-up
   - `type StockEventKind = 'fx_buy'|'fx_sell'|'deposit'|'withdraw'|'buy'|'sell'|'dividend'|'split'|'free_share'`
-  - `interface StockEvent { id; date: DateStr; kind; market?: Market; symbol?: string /* 'NASDAQ:AAPL' | 'PTT' */; shares?: ShareUnits; price?: number /* ต่อหุ้น: US = MicroUsd, TH = Satang */; thb?: Satang; usd?: MicroUsd; rate?: Rate6; rateSource?: 'slip'|'daily'; commission?: number; vat?: number; otherFee?: number; feeCurrency?: 'USD'|'THB'; promoFree?: boolean; gross?: number; whtRate?: number /* basis points: 1500 = 15% */; wht?: number; net?: number; companyTaxRate?: number; ratioFrom?: number; ratioTo?: number; walletId?: string; orderRef?: string; estimated?: boolean; note?: string; createdAt: string; deleted?: boolean }` — จำนวนเงินของรายการ US เป็น MicroUsd, ของรายการ TH เป็น Satang
+  - `interface StockEvent { id; date: DateStr; kind; market?: Market; symbol?: string /* 'NASDAQ:AAPL' | 'PTT' */; shares?: Dec; price?: Dec; amount?: Dec /* ยอดที่ Dime! หักจริง/ได้จริงในสกุลของรายการ ถ้าสลิปมี */; thb?: Dec; usd?: Dec; rate?: Dec /* บาทต่อ 1 ดอลลาร์ */; rateSource?: 'slip'|'daily'; commission?: Dec; vat?: Dec; otherFee?: Dec; feeCurrency?: 'USD'|'THB'; promoFree?: boolean; gross?: Dec; whtRate?: Dec /* '0.15' */; wht?: Dec; net?: Dec; companyTaxRate?: Dec; ratioFrom?: Dec; ratioTo?: Dec; walletId?: string; orderRef?: string; estimated?: boolean; note?: string; createdAt: string; deleted?: boolean }`
   - `interface InboxItem { id; createdAt; status: 'review'|'confirmed'|'discarded'; draft: Partial<StockEvent>; warnings: string[]; imageHash: string }`
-  - `mulDiv(a: number, b: number, c: number): number` — `round_half_up(a*b/c)` ด้วย BigInt, รองรับค่าลบ
-  - `usdToThb(usd: MicroUsd, rate: Rate6): Satang` = `mulDiv(usd, rate, 1e10)`
-  - `parseDecimal(text: string, scale: number): number | null` — "0.0153334" scale 8 → 1533340; ตัด comma; ทศนิยมเกิน scale → null
 
 - [ ] **Step 1: เทสต์ที่ล้ม** `num.test.ts`
 ```ts
-expect(mulDiv(5, 1, 2)).toBe(3); expect(mulDiv(-5, 1, 2)).toBe(-3)
-expect(usdToThb(2_859_986, 34_880_000)).toBe(9976)        // $2.859986 × 34.88 = ฿99.76
-expect(parseDecimal('0.0153334', 8)).toBe(1_533_340)
-expect(parseDecimal('1,234.5', 6)).toBe(1_234_500_000)
-expect(parseDecimal('0.123456789', 8)).toBeNull()
-// สะสม 500 ครั้งของ $0.000001 × 33.333333 ต้องไม่คลาดเกินผลรวมที่ปัดทีละครั้ง
+expect(fmtQ(mul(q('0.0153334'), q('186.52')), 9)).toBe('2.859985768')   // ตรงทุกหลัก
+expect(qToDecExact(mul(q('0.0153334'), q('186.52')))).toBe('2.859985768')
+expect(qToDecExact(mul(q('2.859985768'), q('34.88')))).toBe('99.75630358784')   // ต้นทุนบาทไม่ปัด
+expect(fmtQ(q('99.75630358784'), 2)).toBe('99.76')                       // ปัดเฉพาะแสดงผล
+expect(parseDec('1,234.5')).toBe('1234.5'); expect(parseDec('abc')).toBeNull()
+// แบ่งต้นทุน 3 ส่วนเท่ากันแล้วรวมกลับ = เท่าเดิมพอดี
+const c = q('10'); const third = div(c, q(3)); expect(cmp(add(add(third, third), third), c)).toBe(0)
+// รวม 0.0000001 จำนวน 1,000,000 ครั้ง = 0.1 พอดี
 ```
 - [ ] **Step 2:** `npx vitest run src/stocks/num.test.ts` → FAIL (module not found) · **Step 3:** เขียน · **Step 4:** PASS
-- [ ] **Step 5: Commit** `feat(stocks): types and fixed-point math`
+- [ ] **Step 5: Commit** `feat(stocks): types and exact decimal math`
 
 ---
 
@@ -65,14 +69,14 @@ expect(parseDecimal('0.123456789', 8)).toBeNull()
 
 **Interfaces:**
 - Consumes: Task 1
-- Produces: `computeLedger(events: StockEvent[], dailyRate: (date: DateStr) => Rate6 | null): Ledger`
-  - `interface UsdLot { sourceId; date; usdLeft: MicroUsd; thbCostLeft: Satang; estimated: boolean }`
-  - `interface Holding { market; symbol; shares: ShareUnits; costNative: number; costThb: Satang; freeShares: ShareUnits }` (ต้นทุนเฉลี่ย = cost/shares)
-  - `interface Realized { eventId; date; market; symbol; proceedsNative; costNative; gainNative; proceedsThb: Satang; costThb: Satang; gainThb: Satang }`
-  - `interface FxRealized { eventId; date; usd: MicroUsd; thbCost: Satang; thbReceived: Satang; gainThb: Satang; lots: { sourceId; usd; thbCost }[] }`
-  - `interface DividendRow { eventId; date; market; symbol; gross; wht; net; grossThb; whtThb; netThb; estimated }`
-  - `interface Ledger { holdings: Holding[]; usdLots: UsdLot[]; realized: Realized[]; fx: FxRealized[]; dividends: DividendRow[]; feesThb: { date; thb: Satang }[]; warnings: { eventId; code: 'missing_fx'|'oversell'|'rate_estimated' }[] }`
-- กติกา (สเปกหุ้นข้อ 5): เรียงตาม (date, createdAt) ข้าม `deleted`; buy US ใช้ก้อนเก่าสุดก่อน — ขาดดอลลาร์ → ส่วนที่ขาดคิดเรทรายวัน + warning `missing_fx`; sell/dividend US → ก้อนใหม่ต้นทุน `usdToThb(net, rate ?? dailyRate(date))`; fx_sell ใช้ก้อนเก่าสุดก่อน; buy fee = commission+vat+otherFee (แปลงเป็นสกุลรายการถ้า feeCurrency ต่าง) บวกต้นทุน; sell fee หักจากเงินขาย; split คูณจำนวนหุ้น ต้นทุนเท่าเดิม; free_share ต้นทุน 0; sell เกินที่ถือ → ขายเท่าที่มี + warning `oversell`
+- Produces: `computeLedger(events: StockEvent[], dailyRate: (date: DateStr) => Dec | null): Ledger`
+  - `interface UsdLot { sourceId; date; usdLeft: Q; thbCostLeft: Q; estimated: boolean }`
+  - `interface Holding { market; symbol; shares: Q; costNative: Q; costThb: Q; freeShares: Q }` (ต้นทุนเฉลี่ย = cost ÷ shares — แสดงผลเท่านั้น)
+  - `interface Realized { eventId; date; market; symbol; proceedsNative: Q; costNative: Q; gainNative: Q; proceedsThb: Q; costThb: Q; gainThb: Q }`
+  - `interface FxRealized { eventId; date; usd: Q; thbCost: Q; thbReceived: Q; gainThb: Q; lots: { sourceId; usd: Q; thbCost: Q }[] }`
+  - `interface DividendRow { eventId; date; market; symbol; gross: Q; wht: Q; net: Q; grossThb: Q; whtThb: Q; netThb: Q; estimated }`
+  - `interface Ledger { holdings: Holding[]; usdLots: UsdLot[]; realized: Realized[]; fx: FxRealized[]; dividends: DividendRow[]; feesThb: { date; thb: Q }[]; warnings: { eventId; code: 'missing_fx'|'oversell'|'rate_estimated'|'amount_mismatch' }[] }`
+- กติกา (สเปกหุ้นข้อ 5): เรียงตาม (date, createdAt) ข้าม `deleted`; buy US ใช้ก้อนเก่าสุดก่อน — ขาดดอลลาร์ → ส่วนที่ขาดคิดเรทรายวัน + warning `missing_fx`; sell/dividend US → ก้อนใหม่ต้นทุน = เงินสุทธิ × (rate ?? dailyRate(date)) แบบตรงเป๊ะ; ต้นทุนการซื้อ = `amount` จากสลิปถ้ามี (ต่างจาก price×shares เกิน 0.01 → warning `amount_mismatch`) ไม่งั้น price×shares; ขายบางส่วนตัดต้นทุน = ต้นทุนรวม × หุ้นที่ขาย ÷ หุ้นทั้งหมด (เศษส่วน) ขายครบ = ตัดต้นทุนที่เหลือทั้งหมด; fx_sell ใช้ก้อนเก่าสุดก่อน; buy fee = commission+vat+otherFee (แปลงเป็นสกุลรายการถ้า feeCurrency ต่าง) บวกต้นทุน; sell fee หักจากเงินขาย; split คูณจำนวนหุ้น ต้นทุนเท่าเดิม; free_share ต้นทุน 0; sell เกินที่ถือ → ขายเท่าที่มี + warning `oversell`
 
 - [ ] **Step 1: เทสต์ที่ล้ม** `ledger.test.ts` (ตัวเลขชุดเล็กคิดมือได้)
 ```ts
@@ -85,6 +89,8 @@ it('free share has zero cost', ...)
 it('missing fx lot warns and uses daily rate', ...)
 it('oversell warns and never goes negative', ...)
 it('order-independent', ...)                        // shuffle events → same Ledger
+it('selling all shares in 3 parts removes exactly the total cost', ...)  // 0.0153334 หุ้น ขาย 3 ครั้ง → Σ costNative = ต้นทุนรวมพอดี
+it('slip amount wins over price x shares and warns on mismatch', ...)
 it('TH trades need no fx', ...)                     // buy PTT 100@33.50 + commission/vat → costThb includes fees
 it('dividend net-only slip is marked estimated', ...)
 ```
@@ -99,9 +105,9 @@ it('dividend net-only slip is marked estimated', ...)
 
 **Interfaces:**
 - Consumes: `Ledger`
-- Produces: `portfolioSummary(ledger: Ledger, prices: Record<string, { price: number; at: string } | undefined>, usdThbNow: Rate6 | null): Portfolio`
-  - `interface Part { valueThb: Satang; costThb: Satang; gainThb: Satang; pct: number /* basis points */ }`
-  - `interface Portfolio { total: Part & { fromPriceThb: Satang; fromFxThb: Satang; realizedThb: Satang; dividendsNetThb: Satang }; th: Part; us: Part; usdCash: Part; rows: { symbol; market; shares; avgCostNative; lastPrice?; priceAt?; valueThb?; gainThb?; pct? }[]; stale: string[] }`
+- Produces: `portfolioSummary(ledger: Ledger, prices: Record<string, { price: Dec; at: string } | undefined>, usdThbNow: Dec | null): Portfolio`
+  - `interface Part { valueThb: Q; costThb: Q; gainThb: Q; pct: Q /* gain ÷ cost */ }`
+  - `interface Portfolio { total: Part & { fromPriceThb: Q; fromFxThb: Q; realizedThb: Q; dividendsNetThb: Q }; th: Part; us: Part; usdCash: Part; rows: { symbol; market; shares: Q; avgCostNative: Q; lastPrice?: Dec; priceAt?; valueThb?: Q; gainThb?: Q; pct?: Q }[]; stale: string[] }`
 - สูตร: สเปกหุ้นข้อ 5.3; ราคาไม่มี → แถวนั้นไม่มี value และอยู่ใน `stale`, total คิดเฉพาะที่มีราคา (ระบุใน UI ภายหลัง)
 
 - [ ] **Step 1: เทสต์ที่ล้ม**
@@ -122,7 +128,7 @@ it('missing price lists the symbol as stale', ...)
 **Interfaces:**
 - Consumes: `Ledger`, phase-1 `Tx`, `Category`
 - Produces:
-  - `taxYear(ledger: Ledger, events: StockEvent[], year: number): TaxYear` — `{ dividendsUS, dividendsTH: {grossThb, whtThb, netThb, rows}, realizedUS, realizedTH /* note 'generally_exempt' */, fxGainThb, freeSharesThb, feesThb, remittances: { eventId; date; thb: Satang; parts: { source: 'dividend'|'sale'|'unused_usd'; principalThb: Satang; gainThb: Satang; from: string[] }[] }[] }`
+  - `taxYear(ledger: Ledger, events: StockEvent[], year: number): TaxYear` — `{ dividendsUS, dividendsTH: {grossThb, whtThb, netThb, rows}, realizedUS, realizedTH /* note 'generally_exempt' */, fxGainThb, freeSharesThb, feesThb, remittances: { eventId; date; thb: Q; parts: { source: 'dividend'|'sale'|'unused_usd'; principalThb: Q; gainThb: Q; from: string[] }[] }[] }`
   - `deductionsYear(txs: Tx[], categories: Category[], caps: Record<string, Satang>, year: number): { type; total: Satang; cap?: Satang }[]`
 - กติกาเงินเข้าไทย (สเปกหุ้นข้อ 9): ดอลลาร์ใน `fx_sell` จับที่มาตามลำดับ — ปันผล = gain ทั้งก้อน, เงินจากการขาย = แยกตาม Realized ตามลำดับวันที่, ดอลลาร์ไม่เคยลงทุน = principal + fx gain; `withdraw` เข้าธนาคารในปีนั้นคือเงินที่นำเข้า
 
@@ -143,7 +149,7 @@ it('deductions sum tagged expense categories and show caps', ...)
 **Files:** Modify `apps-script/Repo.js` (LIST_TABLES + `stock_events`, `stock_inbox`), `apps-script/Code.js` (actions `prices`, `readSlips`); Create `apps-script/Gemini.js`, `apps-script/Prices.js`; Test `tests/apps-script/stocks.test.ts`
 
 **Interfaces:**
-- `{action:'prices', symbols: string[], dates: DateStr[]}` → `{ok:true, prices: Record<symbol,{price, at}>, usdThb: {now: Rate6|null, at}, daily: Record<DateStr, Rate6|null>}` — เขียนสูตร `GOOGLEFINANCE` ลงแท็บ `prices` (แถวละสัญลักษณ์/วันที่) แล้วอ่านค่า; `#N/A` → null
+- `{action:'prices', symbols: string[], dates: DateStr[]}` → `{ok:true, prices: Record<symbol,{price, at}>, usdThb: {now: Dec|null, at}, daily: Record<DateStr, Dec|null>}` — เขียนสูตร `GOOGLEFINANCE` ลงแท็บ `prices` (แถวละสัญลักษณ์/วันที่) แล้วอ่านค่า; `#N/A` → null
 - `{action:'readSlips', images: {name, mime, base64}[]}` (สูงสุด 10 รูป/คำขอ) → สร้างแถว `stock_inbox` ต่อรูป `{ok:true, items: InboxItem[]}`; Gemini key จาก `PropertiesService.getScriptProperties().getProperty('GEMINI_API_KEY')`; ใช้ JSON schema output; รูปเดิม (imageHash = SHA-256) → คืนรายการเดิม ไม่สร้างซ้ำ; Gemini ล้มเหลว → item `status:'review'`, warnings `['ai_failed']`, draft ว่าง
 - prompt ระบุ: ชนิดสลิป Dime! (ซื้อ/ขาย/ปันผล/แลกเงิน/ฝาก/ถอน), ฟิลด์ตาม `StockEvent`, ช่องที่อ่านไม่ออกให้เป็น null (ห้ามเดา 0)
 
@@ -183,7 +189,7 @@ it('old IDB version upgrades without losing phase-1 data', ...)
 
 **Files:** Create `src/ui/StockInbox.tsx`, `src/ui/StockInbox.test.tsx`; Modify `src/ui/App.tsx` (route `#/stocks/inbox`), `src/ui/strings/th.ts`, `src/ui/styles.css`
 
-พฤติกรรม: ปุ่มเลือกรูป (`multiple`, `accept="image/*"`) → แสดงความคืบหน้า → รายการแต่ละใบแสดงฟิลด์ตามชนิด แก้ได้ทุกช่อง (เงินด้วย `parseDecimal`), ป้าย "ประมาณ"/"ไม่มีค่าธรรมเนียม"/"อ่านค่าธรรมเนียมไม่ออก"/"ซ้ำกับรายการวันที่ …", ปุ่ม "ยืนยันทั้งหมดที่ไม่มีเตือน", ยืนยันทีละรายการ, ทิ้ง; useRef กันกดซ้ำ
+พฤติกรรม: ปุ่มเลือกรูป (`multiple`, `accept="image/*"`) → แสดงความคืบหน้า → รายการแต่ละใบแสดงฟิลด์ตามชนิด แก้ได้ทุกช่อง (ตัวเลขด้วย `parseDec` เก็บทุกหลักตามที่พิมพ์), ป้าย "ประมาณ"/"ไม่มีค่าธรรมเนียม"/"อ่านค่าธรรมเนียมไม่ออก"/"ซ้ำกับรายการวันที่ …", ปุ่ม "ยืนยันทั้งหมดที่ไม่มีเตือน", ยืนยันทีละรายการ, ทิ้ง; useRef กันกดซ้ำ
 
 - [ ] **Step 1: เทสต์ที่ล้ม**
 ```ts
@@ -226,6 +232,7 @@ it('csv has BOM, header row and Thai text', ...)
 it('month filter limits rows to that month', ...)
 it('remittance row expands to its sources', ...)
 it('deduction shows used of cap', ...)
+it('csv exports full-precision values, screen shows rounded', ...)
 ```
 - [ ] **Step 2–4** · **Step 5: Commit** `feat(ui): tax year, deductions and export`
 
