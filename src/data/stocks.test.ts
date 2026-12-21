@@ -70,6 +70,16 @@ describe('stocks data layer', () => {
     expect(S.state.value!.txs).toHaveLength(0);
   });
 
+  it('manual deposit via saveStockEvent writes a transfer; soft delete removes it; no wallet saves the event only', async () => {
+    await withWallets();
+    await K.saveStockEvent(ev({ id: 'm1', kind: 'deposit', thb: '250', walletId: 'w-bank' }));
+    expect(S.state.value!.txs.find((x) => x.id === 'st-m1')).toMatchObject({ kind: 'transfer', amount: 25000, walletId: 'w-bank', toWalletId: 'w-dime' });
+    await K.saveStockEvent(ev({ id: 'm1', kind: 'deposit', thb: '250', walletId: 'w-bank', deleted: true }));
+    expect(S.state.value!.txs.find((x) => x.id === 'st-m1')!.deleted).toBe(true);
+    await K.saveStockEvent(ev({ id: 'm2', kind: 'deposit', thb: '10' }));
+    expect(S.state.value!.txs.find((x) => x.id === 'st-m2')).toBeUndefined();
+  });
+
   it('deposit confirm creates a transfer, not an expense', async () => {
     await withWallets();
     const item = inbox('i2');

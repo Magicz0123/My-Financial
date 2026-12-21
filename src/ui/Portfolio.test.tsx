@@ -1,0 +1,188 @@
+import 'fake-indexeddb/auto';
+import { act, cleanup, fireEvent, render } from '@testing-library/preact';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { Portfolio } from './Portfolio';
+import * as stocks from '../data/stocks';
+import { stockEvents } from '../data/store';
+import type { StockEvent } from '../stocks/types';
+
+vi.mock('../data/stocks', async (orig) => {
+  const a: any = await orig();
+  return { ...a, refreshPrices: vi.fn(async () => {}) };
+});
+const refreshPrices = stocks.refreshPrices as unknown as ReturnType<typeof vi.fn>;
+
+const NOW = new Date('2026-12-21T05:00:00Z'); // จันทร์ 21 ธ.ค. 12:00 เวลาไทย
+const mem = new Map<string, string>();
+const ev = (o: Partial<StockEvent>): StockEvent => ({ id: 'e', date: '2026-12-10', kind: 'buy', createdAt: '2026-12-10T01:00:00Z', ...o });
+
+/** 100 USD แลกที่ 35 (3,500 บาท) แล้วซื้อ AAPL 1 หุ้น 50 USD */
+const usEvents = (): StockEvent[] => [
+  ev({ id: 'f1', kind: 'fx_buy', thb: '3500', usd: '100', rate: '35' }),
+  ev({ id: 'b1', kind: 'buy', market: 'US', symbol: 'NASDAQ:AAPL', shares: '1', price: '50', amount: '50', date: '2026-12-11', createdAt: '2026-12-11T01:00:00Z' }),
+];
+const setPrices = (at = '2026-12-21T03:05:00Z') => {
+  stocks.prices.value = { 'NASDAQ:AAPL': { price: '60', at } };
+  stocks.usdThb.value = { now: '36', at };
+};
+
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
+  vi.setSystemTime(NOW);
+  mem.clear();
+  vi.stubGlobal('localStorage', { getItem: (k: string) => mem.get(k) ?? null, setItem: (k: string, v: string) => void mem.set(k, v), removeItem: (k: string) => void mem.delete(k), clear: () => mem.clear() });
+  refreshPrices.mockClear();
+  stocks.pricesError.value = null;
+  stocks.prices.value = {};
+  stocks.usdThb.value = null;
+  stockEvents.value = [];
+});
+afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals(); });
+
+describe('Portfolio', () => {
+  it('shows true profit with sign and percent', () => {
+    stockEvents.value = usEvents();
+    setPrices();
+    const { getByTestId, getByText } = render(<Portfolio />);
+    expect(getByTestId('pf-value').textContent).toContain('฿3,960.00');
+    expect(getByTestId('pf-gain').textContent).toContain('+฿460.00');
+    expect(getByTestId('pf-pct').textContent).toBe('+13.14%');
+    // แยกส่วนราคา / ค่าเงิน
+    expect(getByTestId('pf-fromPrice').textContent).toContain('+฿360.00');
+    expect(getByTestId('pf-fromFx').textContent).toContain('+฿100.00');
+    getByText('หุ้นอเมริกา'); getByText('หุ้นไทย'); getByText('เงินดอลลาร์');
+  });
+
+  it('uses a minus sign as text for a loss', () => {
+    stockEvents.value = usEvents();
+    stocks.prices.value = { 'NASDAQ:AAPL': { price: '40', at: '2026-12-21T03:05:00Z' } };
+    stocks.usdThb.value = { now: '34', at: '2026-12-21T03:05:00Z' };
+    const { getByTestId } = render(<Portfolio />);
+    expect(getByTestId('pf-gain').textContent).toContain('−฿');
+    expect(getByTestId('pf-pct').textContent).toMatch(/^−\d/);
+  });
+
+  it('shows a dash instead of a percent when cost is zero', () => {
+    stockEvents.value = [ev({ id: 'g', kind: 'free_share', market: 'TH', symbol: 'PTT', shares: '10' })];
+    stocks.prices.value = { PTT: { price: '30', at: '2026-12-21T03:05:00Z' } };
+    const { getByTestId } = render(<Portfolio />);
+    expect(getByTestId('pf-pct').textContent).toBe('—');
+    expect(getByTestId('pf-gain').textContent).toContain('+฿300.00');
+  });
+
+  it('price failure keeps last price with its time', () => {
+    stockEvents.value = usEvents();
+    setPrices();
+    stocks.pricesError.value = 'network';
+    const { getByText, container } = render(<Portfolio />);
+    getByText('ราคา ณ 10:05');
+    expect(container.textContent).toContain('60.00');
+    getByText('ดึงราคาล่าสุดไม่สำเร็จ แสดงราคาล่าสุดที่เคยได้');
+  });
+
+  it('refreshes on open and every 15 minutes; the timer stops after leaving the page', () => {
+    const { unmount } = render(<Portfolio />);
+    expect(refreshPrices).toHaveBeenCalledTimes(1);
+    act(() => { vi.advanceTimersByTime(15 * 60 * 1000); });
+    expect(refreshPrices).toHaveBeenCalledTimes(2);
+    unmount();
+    act(() => { vi.advanceTimersByTime(60 * 60 * 1000); });
+    expect(refreshPrices).toHaveBeenCalledTimes(2);
+  });
+
+  it('lists holdings with shares to 4 dp, average cost and price time', () => {
+    stockEvents.value = usEvents();
+    setPrices();
+    const { getByTestId } = render(<Portfolio />);
+    const row = getByTestId('pf-row-NASDAQ:AAPL');
+    expect(row.textContent).toContain('NASDAQ:AAPL');
+    expect(row.textContent).toContain('US');
+    expect(row.textContent).toContain('1.0000 หุ้น');
+    expect(row.textContent).toContain('ต้นทุนเฉลี่ย 50.00');
+    expect(row.textContent).toContain('ราคา ณ 10:05');
+    expect(row.textContent).toContain('+฿410.00');
+  });
+
+  it('tapping a figure reveals its exact value', () => {
+    stockEvents.value = [
+      ev({ id: 'b', kind: 'buy', market: 'TH', symbol: 'PTT', shares: '3', price: '33.333', amount: '99.999' }),
+    ];
+    stocks.prices.value = { PTT: { price: '34.1234', at: '2026-12-21T03:05:00Z' } };
+    const { getByTestId, queryByText } = render(<Portfolio />);
+    const fig = getByTestId('pf-value').querySelector('button') as HTMLButtonElement;
+    expect(fig.textContent).toBe('฿102.37');
+    expect(queryByText('ค่าเต็ม 102.3702')).toBeNull();
+    fireEvent.click(fig);
+    expect(getByTestId('pf-value').textContent).toContain('ค่าเต็ม 102.3702');
+    expect(fig.getAttribute('title')).toBe('102.3702');
+  });
+
+  it('shows a clear "ไม่ครบ" notice listing unpriced symbols and the excluded cost', () => {
+    stockEvents.value = [ev({ id: 'b', kind: 'buy', market: 'TH', symbol: 'PTT', shares: '100', price: '34', amount: '3400' })];
+    const { getByTestId } = render(<Portfolio />);
+    const n = getByTestId('pf-incomplete');
+    expect(n.textContent).toContain('ไม่ครบ');
+    expect(n.textContent).toContain('PTT');
+    expect(n.textContent).toContain('฿3,400.00');
+  });
+
+  it('offers manual price when missing or older than 1 business day, and stores it as manual', () => {
+    stockEvents.value = [ev({ id: 'b', kind: 'buy', market: 'TH', symbol: 'PTT', shares: '100', price: '34', amount: '3400' })];
+    const { getByText, getByLabelText, getByTestId, queryByText } = render(<Portfolio />);
+    fireEvent.click(getByText('กรอกราคาเอง'));
+    fireEvent.input(getByLabelText('ราคาของ PTT'), { target: { value: 'abc' } });
+    fireEvent.click(getByText('บันทึกราคา'));
+    getByText('ราคาไม่ถูกต้อง (ต้องมากกว่า 0)');
+    fireEvent.input(getByLabelText('ราคาของ PTT'), { target: { value: '35.5' } });
+    fireEvent.click(getByText('บันทึกราคา'));
+    expect(stocks.prices.value.PTT).toMatchObject({ price: '35.5', source: 'manual' });
+    expect(JSON.parse(mem.get('fin.stockPrices')!).prices.PTT.source).toBe('manual');
+    const row = getByTestId('pf-row-PTT');
+    expect(row.textContent).toContain('(กรอกเอง)');
+    expect(row.textContent).toContain('ราคา ณ 12:00');
+    expect(queryByText('ราคาเก่ากว่า 1 วันทำการ')).toBeNull();
+  });
+
+  it('weekend gap is not stale (Fri → Mon) but Thu → Mon is', () => {
+    stockEvents.value = [ev({ id: 'b', kind: 'buy', market: 'TH', symbol: 'PTT', shares: '1', price: '34', amount: '34' })];
+    stocks.prices.value = { PTT: { price: '34', at: '2026-12-18T09:00:00Z' } }; // ศุกร์
+    const a = render(<Portfolio />);
+    expect(a.queryByText('กรอกราคาเอง')).toBeNull();
+    a.unmount();
+    stocks.prices.value = { PTT: { price: '34', at: '2026-12-17T09:00:00Z' } }; // พฤหัส
+    const b = render(<Portfolio />);
+    b.getByText('ราคาเก่ากว่า 1 วันทำการ');
+    b.getByText('กรอกราคาเอง');
+  });
+
+  it('shows ledger warnings in Thai with the event date', () => {
+    stockEvents.value = [
+      ev({ id: 'b', kind: 'buy', market: 'TH', symbol: 'PTT', shares: '10', price: '30', amount: '300' }),
+      ev({ id: 's', kind: 'sell', market: 'TH', symbol: 'PTT', shares: '15', price: '31', amount: '465', date: '2026-12-15' }),
+    ];
+    const { getByTestId } = render(<Portfolio />);
+    const w = getByTestId('pf-warnings').textContent!;
+    expect(w).toContain('ขายมากกว่าจำนวนที่ถืออยู่');
+    expect(w).toContain('15 ธ.ค. 2569');
+  });
+
+  it('history tab lists events newest first, each editable', () => {
+    stockEvents.value = [
+      ev({ id: 'old', kind: 'deposit', thb: '1000', date: '2026-12-01' }),
+      ev({ id: 'new', kind: 'buy', market: 'TH', symbol: 'PTT', shares: '1', price: '34', amount: '34', date: '2026-12-20' }),
+      ev({ id: 'gone', kind: 'deposit', thb: '5', date: '2026-12-19', deleted: true }),
+    ];
+    const { getByText, getAllByTestId } = render(<Portfolio />);
+    fireEvent.click(getByText('ประวัติ'));
+    const rows = getAllByTestId('pf-hist');
+    expect(rows).toHaveLength(2);
+    expect(rows[0].getAttribute('href')).toBe('#/stocks/edit/new');
+    expect(rows[1].getAttribute('href')).toBe('#/stocks/edit/old');
+  });
+
+  it('links to slip upload and manual add', () => {
+    const { getByText } = render(<Portfolio />);
+    expect(getByText('อัปโหลดสลิป').getAttribute('href')).toBe('#/stocks/inbox');
+    expect(getByText('เพิ่มรายการเอง').getAttribute('href')).toBe('#/stocks/new');
+  });
+});

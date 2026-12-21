@@ -1,6 +1,6 @@
 import { signal } from '@preact/signals';
 
-export type RoutePath = '#/' | '#/add' | '#/wallets' | '#/pending' | '#/friends' | '#/bills' | '#/tx' | '#/categories' | '#/settings' | '#/stocks/inbox';
+export type RoutePath = '#/' | '#/add' | '#/wallets' | '#/pending' | '#/friends' | '#/bills' | '#/tx' | '#/categories' | '#/settings' | '#/stocks/inbox' | '#/stocks' | '#/stocks/new' | '#/summary';
 
 const read = () => (typeof location === 'undefined' || !location.hash ? '#/' : location.hash);
 

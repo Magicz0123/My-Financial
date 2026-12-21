@@ -127,3 +127,18 @@ select.chip, input.chip { padding-right: 10px; }
 .badge { display: inline-block; padding: 4px 10px; font-size: 14px; color: var(--ink); border: 1px solid var(--line); border-radius: 999px; }
 .badge-warn { border-color: var(--warn); color: var(--warn); font-weight: 600; }
 .fieldwrap { display: grid; gap: 4px; }
+
+/* พอร์ตหุ้น / สรุป */
+.pf-hero { padding-top: 8px; }
+.pf-big { font-family: var(--font-num); font-size: 40px; line-height: 1.2; margin: 4px 0; color: var(--accent); }
+.pf-gain { font-size: 20px; font-weight: 600; margin: 4px 0; }
+.fig { min-height: var(--tap); padding: 0 4px; font: inherit; color: inherit; background: transparent; border: 0; border-bottom: 1px dotted var(--muted); cursor: pointer; }
+.fig-exact { display: block; overflow-wrap: anywhere; }
+.pf-tabs { display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px; margin: 12px 0; padding: 4px; background: var(--track); border-radius: var(--r-ctl); }
+.pf-split .row, .pf-warn { min-height: var(--tap); }
+.pf-part { display: grid; gap: 2px; padding: 12px 14px; background: var(--surface); border-radius: var(--r-row); }
+.pf-part-name { font-weight: 600; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.pf-row { display: grid; gap: 4px; padding: 12px 14px; background: var(--surface); border-radius: var(--r-row); }
+.pf-row-head { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.pf-line { display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin: 0; }
+.pf-hist { color: var(--ink); text-decoration: none; }

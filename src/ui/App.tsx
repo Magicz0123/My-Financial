@@ -6,9 +6,12 @@ import { Categories } from './Categories';
 import { Friends } from './Friends';
 import { Home } from './Home';
 import { Pending } from './Pending';
+import { Portfolio } from './Portfolio';
 import { QuickAdd } from './QuickAdd';
 import { route } from './router';
+import { StockEventForm } from './StockEventForm';
 import { StockInbox } from './StockInbox';
+import { Summary } from './Summary';
 import { Settings } from './Settings';
 import { t } from './strings';
 import { Transactions } from './Transactions';
@@ -36,6 +39,13 @@ export function App() {
   if (route.value === '#/friends') return <Friends />;
   if (route.value === '#/bills') return <Bills />;
   if (route.value === '#/stocks/inbox') return <StockInbox />;
+  if (route.value === '#/stocks') return <Portfolio />;
+  if (route.value === '#/stocks/new') return <StockEventForm key="new" />;
+  if (route.value.startsWith('#/stocks/edit/')) {
+    const id = decodeURIComponent(route.value.slice('#/stocks/edit/'.length));
+    return <StockEventForm key={id} id={id} />;
+  }
+  if (route.value === '#/summary') return <Summary />;
   return (
     <main class="page">
       <p class="muted">{t('comingSoon')}</p>

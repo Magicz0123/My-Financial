@@ -127,6 +127,8 @@ export function Home() {
         <a class="card" href="#/tx"><span aria-hidden="true">🧾</span><span>{t('menuTx')}</span></a>
         <a class="card" href="#/wallets"><span aria-hidden="true">👛</span><span>{t('menuWallets')}</span></a>
         <a class="card" href="#/categories"><span aria-hidden="true">🏷️</span><span>{t('menuCategories')}</span></a>
+        <a class="card" href="#/stocks"><span aria-hidden="true">📈</span><span>{t('menuStocks')}</span></a>
+        <a class="card" href="#/summary"><span aria-hidden="true">📊</span><span>{t('menuSummary')}</span></a>
         <a class="card" href="#/settings"><span aria-hidden="true">⚙️</span><span>{t('menuSettings')}</span></a>
       </nav>
 

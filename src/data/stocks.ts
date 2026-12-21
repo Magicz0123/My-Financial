@@ -4,7 +4,7 @@ import type { Dec, InboxItem, StockEvent } from '../stocks/types';
 import { computeLedger, marketOf } from '../stocks/ledger';
 import { bkkDate } from '../core/time';
 import { portfolioSummary } from '../stocks/portfolio';
-import { q, qToDecExact, toSatangForBudget } from '../stocks/num';
+import { parseDec, q, qToDecExact, toSatangForBudget } from '../stocks/num';
 import { t } from '../ui/strings';
 import { callApi } from './api';
 import { putFromServer, save, saveTx, state, stockEvents, stockInbox } from './store';
@@ -13,7 +13,7 @@ export { stockEvents, stockInbox };
 
 /* ---------- ราคา (เก็บราคาดีล่าสุดไว้ใน localStorage ให้รอดการรีโหลด) ---------- */
 
-export interface PricePoint { price: Dec; at: string }
+export interface PricePoint { price: Dec; at: string; /** 'manual' = ผู้ใช้กรอกเอง (ไม่ใช่ราคาตลาดที่ดึงมา) */ source?: 'manual' }
 interface PriceCache { prices: Record<string, PricePoint>; usdThb: PricePoint | null; daily: Record<DateStr, Dec> }
 const PRICE_KEY = 'fin.stockPrices';
 
@@ -48,6 +48,15 @@ function persistPrices() {
     const c: PriceCache = { prices: prices.value, usdThb: u ? { price: u.now, at: u.at } : null, daily: dailyRates.value };
     localStorage.setItem(PRICE_KEY, JSON.stringify(c));
   } catch { /* เต็ม/ปิดไว้: ใช้ในหน่วยความจำต่อ */ }
+}
+
+/** ผู้ใช้กรอกราคาเอง (ใช้เมื่อราคาเก่ากว่า 1 วันทำการหรือไม่มี). ราคานี้ถูกแทนด้วยราคาที่ดึงมาเมื่อมีเวลาใหม่กว่า. ไม่ผ่าน parse → false */
+export function setManualPrice(symbol: string, text: string, now: Date = new Date()): boolean {
+  const p = parseDec(text);
+  if (p === null || q(p).n <= 0n) return false;
+  prices.value = { ...prices.value, [symbol]: { price: p, at: now.toISOString(), source: 'manual' } };
+  persistPrices();
+  return true;
 }
 
 export const dailyRate = (date: DateStr): Dec | null => dailyRates.value[date] ?? null;
@@ -123,11 +132,41 @@ async function doRefreshPrices(now: Date): Promise<void> {
 
 /* ---------- รายการหุ้น / รอตรวจ ---------- */
 
+/**
+ * บันทึก/แก้/ลบ (soft) รายการเอง. ฝาก/ถอนที่ระบุ walletId จะเขียน tx โอนย้ายเฟส 1 (st-<id>) ตามด้วย; ลบหรือเปลี่ยนชนิด → tx นั้นถูกลบตาม
+ * ตรวจก่อนเขียน: ถ้าไม่ผ่านจะไม่บันทึกอะไรเลย
+ */
 export async function saveStockEvent(e: StockEvent): Promise<void> {
+  const prevTx = state.value?.txs.find((x) => x.id === `st-${e.id}`);
+  const tx = e.deleted || !e.walletId ? null : transferTx(e, prevTx); // ไม่มี walletId = ไม่มีบัญชีให้โอน (เก็บแค่รายการ)
   await save('stock_events', e);
+  if (tx) await saveTx(tx);
+  else if (prevTx && !prevTx.deleted) await saveTx({ ...prevTx, deleted: true });
 }
 
 const nowIso = () => new Date().toISOString();
+
+/**
+ * deposit/withdraw → tx โอนย้ายเฟส 1 id st-<eventId> ระหว่างบัญชีธนาคาร (event.walletId) กับกระเป๋าลงทุน; ชนิดอื่น → null
+ * ไม่ผ่าน (ไม่มีกระเป๋าลงทุน/ธนาคาร/ยอดไม่ถูก) → throw ก่อนเขียนอะไร
+ */
+function transferTx(event: StockEvent, prevTx: Tx | undefined): Tx | null {
+  if (event.kind !== 'deposit' && event.kind !== 'withdraw') return null;
+  const wallets = state.value?.wallets ?? [];
+  const inv = wallets.find((w) => w.role === 'investment' && !w.archived) ?? wallets.find((w) => w.role === 'investment');
+  if (!inv) throw new Error(t('skNoInvestmentWallet'));
+  const bank = wallets.find((w) => w.id === event.walletId);
+  if (!bank || bank.id === inv.id) throw new Error(t('skNoBankWallet'));
+  let amount = 0;
+  try { amount = toSatangForBudget(q(event.thb ?? event.amount ?? '')); } catch { amount = 0; }
+  if (!(amount > 0)) throw new Error(t('skBadAmount'));
+  const dep = event.kind === 'deposit';
+  return {
+    id: `st-${event.id}`, date: event.date, kind: 'transfer', amount,
+    walletId: dep ? bank.id : inv.id, toWalletId: dep ? inv.id : bank.id,
+    note: event.note, createdAt: prevTx?.createdAt ?? nowIso(),
+  };
+}
 
 /**
  * ยืนยันรายการรอตรวจ: event id = se-<inboxId> (ยืนยันซ้ำ = เขียนทับ ไม่ซ้ำ) แล้ว inbox → confirmed
@@ -141,27 +180,9 @@ export async function confirmInbox(item: InboxItem, edited: StockEvent): Promise
   // ช่องว่าง '' = ไม่มีค่า (ไม่เก็บลงชีต และไม่ใช้คำนวณ)
   const cleaned = Object.fromEntries(Object.entries(edited).filter(([, v]) => v !== '' && v !== undefined)) as StockEvent;
   const event: StockEvent = { ...cleaned, id, createdAt: prev?.createdAt ?? (edited.createdAt || nowIso()) };
-  const s = state.value;
-  const txId = `st-${id}`;
-  const prevTx = s?.txs.find((x) => x.id === txId);
+  const prevTx = state.value?.txs.find((x) => x.id === `st-${id}`);
 
-  let tx: Tx | null = null;
-  if (event.kind === 'deposit' || event.kind === 'withdraw') {
-    const wallets = s?.wallets ?? [];
-    const inv = wallets.find((w) => w.role === 'investment' && !w.archived) ?? wallets.find((w) => w.role === 'investment');
-    if (!inv) throw new Error(t('skNoInvestmentWallet'));
-    const bank = wallets.find((w) => w.id === event.walletId);
-    if (!bank || bank.id === inv.id) throw new Error(t('skNoBankWallet'));
-    let amount = 0;
-    try { amount = toSatangForBudget(q(event.thb ?? event.amount ?? '')); } catch { amount = 0; }
-    if (!(amount > 0)) throw new Error(t('skBadAmount'));
-    const dep = event.kind === 'deposit';
-    tx = {
-      id: txId, date: event.date, kind: 'transfer', amount,
-      walletId: dep ? bank.id : inv.id, toWalletId: dep ? inv.id : bank.id,
-      note: event.note, createdAt: prevTx?.createdAt ?? nowIso(),
-    };
-  }
+  const tx = transferTx(event, prevTx);
 
   await save('stock_events', event);
   if (tx) await saveTx(tx);

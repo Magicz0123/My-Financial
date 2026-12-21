@@ -1,41 +1,10 @@
 import { useRef, useState } from 'preact/hooks';
 import { confirmInbox, discardInbox, isDuplicate, SlipUploadError, uploadSlips } from '../data/stocks';
+import type { Wallet } from '../core/types';
 import { state, stockInbox } from '../data/store';
-import { parseDec } from '../stocks/num';
-import type { InboxItem, StockEvent, StockEventKind } from '../stocks/types';
+import type { InboxItem, StockEvent } from '../stocks/types';
 import { strings, t } from './strings';
-
-type Form = Record<string, string>;
-
-const KINDS: StockEventKind[] = ['buy', 'sell', 'dividend', 'fx_buy', 'fx_sell', 'deposit', 'withdraw', 'split', 'free_share'];
-const FEES = ['commission', 'vat', 'otherFee'];
-/** ช่องตัวเลขของแต่ละชนิด (ตามลำดับที่แสดง) */
-const NUM: Record<StockEventKind, string[]> = {
-  buy: ['shares', 'price', 'amount', ...FEES],
-  sell: ['shares', 'price', 'amount', ...FEES],
-  dividend: ['gross', 'whtRate', 'wht', 'net', 'companyTaxRate'],
-  fx_buy: ['thb', 'usd', 'rate'],
-  fx_sell: ['thb', 'usd', 'rate'],
-  deposit: ['thb'],
-  withdraw: ['thb'],
-  split: ['ratioFrom', 'ratioTo'],
-  free_share: ['shares', 'price'],
-};
-const HAS_SYMBOL: StockEventKind[] = ['buy', 'sell', 'dividend', 'split', 'free_share'];
-const ALL_NUM = [...new Set(Object.values(NUM).flat())];
-const REQUIRED: Record<StockEventKind, string[]> = {
-  buy: ['shares', 'price'], sell: ['shares', 'price'], dividend: [], fx_buy: ['thb', 'usd'], fx_sell: ['thb', 'usd'],
-  deposit: ['thb'], withdraw: ['thb'], split: ['ratioFrom', 'ratioTo'], free_share: ['shares'],
-};
-const SYMBOL_RE = /^[A-Za-z0-9:._-]{1,32}$/;
-const label = (k: string) => strings.siLabels[k] ?? k;
-
-function realDate(v: string): boolean {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(v)) return false;
-  const [y, m, d] = v.split('-').map(Number);
-  const dt = new Date(Date.UTC(y, m - 1, d));
-  return dt.getUTCFullYear() === y && dt.getUTCMonth() === m - 1 && dt.getUTCDate() === d;
-}
+import { ALL_NUM, baseEvent, checkForm, FEES, label, StockFields, type Form } from './stockForm';
 
 /** ค่าตั้งต้นของฟอร์มจากร่างของ AI (ช่องที่ AI อ่านไม่ได้ = ว่าง) */
 function initialForm(it: InboxItem): Form {
@@ -51,46 +20,16 @@ function initialForm(it: InboxItem): Form {
 
 interface Built { event: StockEvent | null; errors: Record<string, string>; missing: string[]; loose: Partial<StockEvent> }
 
-/** แปลงฟอร์ม → event. ตัวเลขผ่าน parseDec เก็บทุกหลักตามที่พิมพ์; ไม่ผ่าน → errors, ขาดช่องจำเป็น → missing */
-function build(it: InboxItem, f: Form): Built {
-  const errors: Record<string, string> = {};
-  const missing: string[] = [];
-  const loose: Record<string, unknown> = { id: `se-${it.id}`, kind: f.kind || undefined, symbol: f.symbol.trim() || undefined, date: f.date || undefined, orderRef: f.orderRef.trim() || undefined };
-  const kind = (KINDS as string[]).includes(f.kind) ? (f.kind as StockEventKind) : null;
-  const nums = kind ? NUM[kind] : [];
-  const out: Record<string, unknown> = {};
-  for (const k of ALL_NUM) {
-    const raw = f[k].trim();
-    if (raw === '') continue;
-    const v = parseDec(raw);
-    if (v === null) { if (nums.includes(k)) errors[k] = t('siBadNumber'); continue; }
-    loose[k] = v;
-    if (nums.includes(k)) out[k] = v;
-  }
-  if (!kind) { missing.push(label('kind')); return { event: null, errors, missing, loose: loose as Partial<StockEvent> }; }
-  if (!f.date) missing.push(label('date')); else if (!realDate(f.date)) errors.date = t('siBadDate');
-  const sym = f.symbol.trim();
-  if (HAS_SYMBOL.includes(kind)) {
-    if (!sym) missing.push(label('symbol')); else if (!SYMBOL_RE.test(sym)) errors.symbol = t('siBadSymbolIn');
-    if (f.market !== 'US' && f.market !== 'TH') missing.push(label('market'));
-  }
-  for (const k of REQUIRED[kind]) if (out[k] === undefined && !errors[k]) missing.push(label(k));
-  if (kind === 'dividend' && out.gross === undefined && out.net === undefined && !errors.gross && !errors.net) missing.push(`${label('gross')} / ${label('net')}`);
-  if ((kind === 'buy' || kind === 'sell') && it.warnings.includes('fee_unread')) {
-    for (const k of FEES) if (out[k] === undefined && !errors[k]) missing.push(label(k));
-  }
-  if (kind === 'deposit' || kind === 'withdraw') {
-    const ok = (state.value?.wallets ?? []).some((w) => w.id === f.walletId && w.role === 'normal' && !w.archived);
-    if (!ok) missing.push(label('walletId'));
-  }
+/** แปลงฟอร์ม → event (ตรวจร่วมกับหน้าเพิ่มเอง) + ข้อมูลเสริมจากร่างของ AI */
+function build(it: InboxItem, f: Form, wallets: Wallet[]): Built {
+  const id = `se-${it.id}`;
+  const core = checkForm(f, { requireFees: it.warnings.includes('fee_unread'), wallets });
+  const loose = { id, ...core.loose } as Partial<StockEvent>;
+  const { kind, out, errors, missing } = core;
+  if (!kind) return { event: null, errors, missing, loose };
   const draft = it.draft;
-  const event: Record<string, unknown> = { id: `se-${it.id}`, kind, date: f.date, createdAt: draft.createdAt ?? it.createdAt, ...out };
-  if (HAS_SYMBOL.includes(kind) && sym) event.symbol = sym;
-  if (f.orderRef.trim()) event.orderRef = f.orderRef.trim();
-  if (HAS_SYMBOL.includes(kind) && (f.market === 'US' || f.market === 'TH')) event.market = f.market;
-  if (event.market !== 'TH') delete event.companyTaxRate;
+  const event = baseEvent(core, f, id, draft.createdAt ?? it.createdAt);
   if (kind === 'buy' || kind === 'sell') {
-    if (f.feeCurrency === 'USD' || f.feeCurrency === 'THB') event.feeCurrency = f.feeCurrency;
     // โปรไม่มีค่าธรรมเนียมใช้ได้เมื่อทุกช่องยังเป็นศูนย์/ว่าง
     const anyFee = FEES.some((k) => typeof out[k] === 'string' && !/^-?0+(\.0*)?$/.test(out[k] as string));
     if (draft.promoFree !== undefined && !anyFee) event.promoFree = draft.promoFree;
@@ -102,9 +41,8 @@ function build(it: InboxItem, f: Form): Built {
     if (draft.rateSource !== undefined) event.rateSource = draft.rateSource;
     if (draft.note) event.note = draft.note;
   }
-  if (kind === 'deposit' || kind === 'withdraw') event.walletId = f.walletId;
   const bad = Object.keys(errors).length > 0 || missing.length > 0;
-  return { event: bad ? null : (event as unknown as StockEvent), errors, missing, loose: loose as Partial<StockEvent> };
+  return { event: bad ? null : (event as unknown as StockEvent), errors, missing, loose };
 }
 
 function warningText(code: string): string {
@@ -133,7 +71,7 @@ export function StockInbox() {
 
   const analyze = (it: InboxItem) => {
     const f = formOf(it);
-    const b = build(it, f);
+    const b = build(it, f, wallets);
     const dup = isDuplicate(b.loose, `se-${it.id}`);
     const dupAcked = !!dup && notDup[it.id] === dup.id;
     return { f, b, dup, dupAcked, canConfirm: b.event !== null && (!dup || dupAcked) };
@@ -187,18 +125,6 @@ export function StockInbox() {
     } finally { busyRef.current = false; setBusy(false); setProgress(''); }
   }
 
-  const errId = (it: InboxItem, k: string) => `si-${it.id}-${k}-err`;
-  const renderNum = (it: InboxItem, f: Form, b: Built, k: string) => (
-    <div class="fieldwrap" key={k}>
-      <label class="field">{label(k)}
-        <input type="text" inputMode="decimal" autoComplete="off" value={f[k]} aria-invalid={b.errors[k] ? 'true' : undefined}
-          aria-describedby={b.errors[k] ? errId(it, k) : undefined}
-          onInput={(e) => setField(it, k, (e.currentTarget as HTMLInputElement).value)} />
-      </label>
-      {b.errors[k] && <span id={errId(it, k)} class="error small" role="alert">{b.errors[k]}</span>}
-    </div>
-  );
-
   return (
     <main class="page">
       <div class="qa-head">
@@ -223,9 +149,7 @@ export function StockInbox() {
       <div class="rows">
         {items.map((it, i) => {
           const { f, b, dup, dupAcked, canConfirm } = analyses[i];
-          const kind = (KINDS as string[]).includes(f.kind) ? (f.kind as StockEventKind) : null;
           const draft = it.draft;
-                    const nums = kind ? NUM[kind].filter((k) => k !== 'companyTaxRate' || f.market === 'TH') : [];
           const feeUnread = it.warnings.includes('fee_unread');
           const aiFailed = it.warnings.includes('ai_failed');
           return (
@@ -242,65 +166,7 @@ export function StockInbox() {
               {aiFailed && <p class="muted small">{t('siHintAi')}</p>}
               {feeUnread && <p class="muted small">{t('siHintFee')}</p>}
 
-              <label class="field">{label('kind')}
-                <select value={f.kind} onChange={(e) => setField(it, 'kind', (e.currentTarget as HTMLSelectElement).value)}>
-                  <option value="">{t('siPickKind')}</option>
-                  {KINDS.map((k) => <option key={k} value={k}>{strings.siKinds[k]}</option>)}
-                </select>
-              </label>
-
-              {kind && (
-                <>
-                  <div class="fieldwrap">
-                    <label class="field">{label('date')}
-                      <input type="date" value={f.date} aria-invalid={b.errors.date ? 'true' : undefined} aria-describedby={b.errors.date ? errId(it, 'date') : undefined}
-                        onChange={(e) => setField(it, 'date', (e.currentTarget as HTMLInputElement).value)} />
-                    </label>
-                    {b.errors.date && <span id={errId(it, 'date')} class="error small" role="alert">{b.errors.date}</span>}
-                  </div>
-                  {HAS_SYMBOL.includes(kind) && (
-                    <>
-                      <label class="field">{label('market')}
-                        <select value={f.market} onChange={(e) => setField(it, 'market', (e.currentTarget as HTMLSelectElement).value)}>
-                          <option value="">{t('siPickMarket')}</option>
-                          <option value="US">US</option>
-                          <option value="TH">TH</option>
-                        </select>
-                      </label>
-                      <div class="fieldwrap">
-                        <label class="field">{label('symbol')}
-                          <input type="text" autoComplete="off" autoCapitalize="characters" value={f.symbol} aria-invalid={b.errors.symbol ? 'true' : undefined}
-                            aria-describedby={b.errors.symbol ? errId(it, 'symbol') : undefined}
-                            onInput={(e) => setField(it, 'symbol', (e.currentTarget as HTMLInputElement).value)} />
-                        </label>
-                        {b.errors.symbol && <span id={errId(it, 'symbol')} class="error small" role="alert">{b.errors.symbol}</span>}
-                      </div>
-                    </>
-                  )}
-                  {nums.map((k) => renderNum(it, f, b, k))}
-                  {(kind === 'buy' || kind === 'sell') && (
-                    <label class="field">{label('feeCurrency')}
-                      <select value={f.feeCurrency} onChange={(e) => setField(it, 'feeCurrency', (e.currentTarget as HTMLSelectElement).value)}>
-                        <option value="">—</option>
-                        <option value="USD">USD</option>
-                        <option value="THB">THB</option>
-                      </select>
-                    </label>
-                  )}
-                  {(kind === 'deposit' || kind === 'withdraw') && (
-                    <label class="field">{label('walletId')}
-                      <select value={f.walletId} onChange={(e) => setField(it, 'walletId', (e.currentTarget as HTMLSelectElement).value)}>
-                        <option value="">{t('siPickWallet')}</option>
-                        {wallets.map((w) => <option key={w.id} value={w.id}>{w.name}</option>)}
-                      </select>
-                    </label>
-                  )}
-                  {(kind === 'deposit' || kind === 'withdraw') && <p class="muted small">{t('siWalletHint')}</p>}
-                  <label class="field">{label('orderRef')}
-                    <input type="text" autoComplete="off" value={f.orderRef} onInput={(e) => setField(it, 'orderRef', (e.currentTarget as HTMLInputElement).value)} />
-                  </label>
-                </>
-              )}
+              <StockFields prefix={`si-${it.id}`} f={f} errors={b.errors} setField={(k, v) => setField(it, k, v)} wallets={wallets} />
 
               {b.missing.length > 0 && <p id={`si-${it.id}-missing`} class="muted small" role="status">{t('siHintMissing', b.missing.join(', '))}</p>}
               {dup && !dupAcked && (
