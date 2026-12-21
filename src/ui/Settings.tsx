@@ -1,6 +1,6 @@
 import { useRef, useState } from 'preact/hooks';
 import { formatBaht, parseBaht } from '../core/money';
-import { bkkDate, firstMonthKey, monthKey, weekStartOf } from '../core/time';
+import { bkkDate, firstMonthKey, isDateStr, monthKey, weekStartOf } from '../core/time';
 import { weekRows } from '../core/week';
 import { getConfig } from '../data/api';
 import { saveOverride, saveSetting, state, sync, syncError } from '../data/store';
@@ -14,6 +14,7 @@ export function Settings() {
   const cfg = getConfig();
   const [ceiling, setCeiling] = useState(() => (s ? bahtText(s.settings.weeklyCeiling) : ''));
   const [salary, setSalary] = useState(() => (s ? bahtText(s.settings.expectedSalary) : ''));
+  const [start, setStart] = useState(() => s?.settings.startDate ?? '');
   const [weekText, setWeekText] = useState('');
   const [monthText, setMonthText] = useState('');
   const [url, setUrl] = useState(cfg?.apiUrl ?? '');
@@ -51,6 +52,12 @@ export function Settings() {
       await saveSetting('weeklyCeiling', c);
       await saveSetting('expectedSalary', sal);
     }, t('stSaved'));
+  };
+
+  const saveStart = () => {
+    const v = start.trim();
+    if (!isDateStr(v)) { note('start', t('errStartDate')); return; }
+    return run('start', () => saveSetting('startDate', v), t('stSaved'));
   };
 
   const applyOverride = (k: string, key: string, text: string, clear: () => void) => {
@@ -102,6 +109,16 @@ export function Settings() {
         </label>
         {status('budget')}
         <button type="button" class="btn" disabled={busy} onClick={saveBudget}>{t('stSaveBudget')}</button>
+      </section>
+
+      <section class="qa-panel" aria-labelledby="st-start">
+        <h2 id="st-start" class="section-title">{t('stStart')}</h2>
+        <label class="field">{t('startDateLabel')}
+          <input type="date" value={start} onInput={(e) => setStart((e.currentTarget as HTMLInputElement).value)} />
+        </label>
+        <p class="muted small">{t('stStartWarn')}</p>
+        {status('start')}
+        <button type="button" class="btn" disabled={busy} onClick={saveStart}>{t('stSaveStart')}</button>
       </section>
 
       <section class="qa-panel" aria-labelledby="st-round">

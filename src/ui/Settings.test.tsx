@@ -52,6 +52,26 @@ describe('Settings', () => {
     expect(state.value!.settings.expectedSalary).toBe(3100000);
   });
 
+  it('changes startDate (future allowed) and warns that earlier entries stop counting', async () => {
+    const view = render(<Settings />);
+    const { getByLabelText, getByText } = view;
+    const start = getByLabelText('วันเริ่มนับงบ') as HTMLInputElement;
+    expect(start.value).toBe('2026-12-01');
+    expect(getByText(/รายการที่จดไว้ก่อนวันใหม่จะไม่นับในงบ/)).toBeTruthy();
+    type(start, '2027-01-01');
+    fireEvent.click(getByText('บันทึกวันเริ่ม'));
+    await idle(view);
+    await waitFor(() => expect(state.value!.settings.startDate).toBe('2027-01-01'));
+  });
+
+  it('rejects an invalid startDate', async () => {
+    const { getByLabelText, getByText, findByText } = render(<Settings />);
+    type(getByLabelText('วันเริ่มนับงบ'), '');
+    fireEvent.click(getByText('บันทึกวันเริ่ม'));
+    await findByText('เลือกวันเริ่มนับงบให้ถูกต้อง');
+    expect(state.value!.settings.startDate).toBe('2026-12-01');
+  });
+
   it('round override changes only current week', async () => {
     const view = render(<Settings />);
     const { getByLabelText, getByText, findByText } = view;
