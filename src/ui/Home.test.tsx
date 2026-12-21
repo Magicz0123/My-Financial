@@ -3,7 +3,7 @@ import { cleanup, fireEvent, render, waitFor } from '@testing-library/preact';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Home } from './Home';
 import * as store from '../data/store';
-import { state, outboxCount } from '../data/store';
+import { state, outboxCount, discardLocal } from '../data/store';
 import type { AppState, Tx } from '../core/types';
 
 vi.mock('../data/store', async (orig) => {
@@ -22,7 +22,8 @@ function baseState(over: Partial<AppState> = {}): AppState {
 }
 const expense = (o: Partial<Tx> = {}): Tx => ({ id: 'e1', date: '2026-12-21', kind: 'expense', amount: 4500, walletId: 'w1', merchant: 'ข้าวมันไก่', createdAt: '2026-12-21T01:00:00Z', ...o });
 
-beforeEach(() => {
+beforeEach(async () => {
+  await discardLocal();
   vi.useFakeTimers({ toFake: ['Date'] });
   vi.setSystemTime(NOW);
   mem.clear();
@@ -120,7 +121,6 @@ describe('Setup', () => {
     state.value = baseState(); stubServer();
   });
 
-  // ต้องรันก่อนเทสต์ที่เขียน IndexedDB (ใช้ร่วมกันทั้งไฟล์)
   it('adopts existing server data instead of overwriting it', async () => {
     stubServer({ ok: true, data: { ...emptyPull.data, settings: { startDate: '2026-01-05', weeklyCeiling: 99900, expectedSalary: 100, savingsWalletId: 'a', extraWalletId: 'b' }, wallets: [{ id: 'a', name: 'ออม', type: 'bank', role: 'savings', openingBalance: 0 }] } });
     const q = render(<Home />);
@@ -177,6 +177,36 @@ describe('Setup', () => {
     await waitFor(() => expect(q.queryByLabelText('โทเคน')).toBeNull());
     expect(localStorage.getItem('fin.token')).toBe('secret');
     expect(state.value!.wallets).toHaveLength(4);
+  });
+
+  it('failed attempt then remount then retry leaves exactly the new wallets', async () => {
+    (store.save as any).mockImplementationOnce(async () => { throw new Error('idb'); });
+    const first = render(<Home />);
+    fillValid(first); submit(first);
+    await waitFor(() => expect(first.getByRole('alert').textContent).toContain('บันทึกไม่สำเร็จ'));
+    first.unmount();
+    const q = render(<Home />); // key ใหม่ทั้งหมด
+    fillValid(q); submit(q);
+    await waitFor(() => expect(q.queryByLabelText('โทเคน')).toBeNull());
+    const ids = state.value!.wallets.map((w) => w.id);
+    expect(ids).toHaveLength(4);
+    expect(new Set(ids).size).toBe(4);
+    expect(store.outboxCount.value).toBeGreaterThan(0);
+  });
+
+  it('failed attempt then adopt path sends no upsert', async () => {
+    (store.save as any).mockImplementationOnce(async () => { throw new Error('idb'); });
+    const first = render(<Home />);
+    fillValid(first); submit(first);
+    await waitFor(() => expect(first.getByRole('alert').textContent).toContain('บันทึกไม่สำเร็จ'));
+    first.unmount();
+    stubServer({ ok: true, data: { ...emptyPull.data, settings: { startDate: '2026-01-05', weeklyCeiling: 99900 } } });
+    const q = render(<Home />);
+    fillValid(q); submit(q);
+    await waitFor(() => expect(q.queryByLabelText('โทเคน')).toBeNull());
+    await waitFor(() => expect(state.value!.settings.startDate).toBe('2026-01-05'));
+    expect(state.value!.wallets).toHaveLength(0);
+    expect((fetch as any).mock.calls.map((c: any) => JSON.parse(c[1].body).action)).not.toContain('upsert');
   });
 
   it('unreachable server blocks setup without saving config', async () => {

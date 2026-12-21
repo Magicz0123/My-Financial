@@ -191,6 +191,16 @@ async function loadStateOnly() {
   state.value = s;
 }
 
+/** ล้างข้อมูลในเครื่องทั้งหมดรวมคิวส่ง — ใช้เฉพาะหน้าตั้งค่าครั้งแรก (ยังไม่มี config จึงไม่มีข้อมูลจริงให้เสีย) เพื่อทิ้งเศษจากความพยายามที่ล้มเหลว */
+export async function discardLocal(): Promise<void> {
+  const d = await db();
+  const tx = d.transaction([...TABLES, ...KV, 'outbox'], 'readwrite');
+  for (const n of [...TABLES, ...KV, 'outbox']) await tx.objectStore(n).clear();
+  await tx.done;
+  await loadStateOnly();
+  await refreshOutboxCount();
+}
+
 /** sync อัตโนมัติ: เมื่อกลับมาออนไลน์ และทุก 60 วินาที; คืนฟังก์ชันหยุด */
 export function startAutoSync(): () => void {
   const setOn = () => { online.value = true; void sync(); };

@@ -4,7 +4,7 @@ import { formatBaht, parseBaht } from '../core/money';
 import { bkkDate } from '../core/time';
 import type { Wallet, WalletRole, WalletType } from '../core/types';
 import { callApi } from '../data/api';
-import { newId, save, saveSetting, sync } from '../data/store';
+import { discardLocal, newId, save, saveSetting, sync } from '../data/store';
 import { strings, t } from './strings';
 
 /** เพิ่มค่าเมื่อ Setup เสร็จ เพื่อให้ Home วาดใหม่ (config อยู่ใน localStorage ซึ่งไม่ใช่ signal) */
@@ -65,11 +65,14 @@ export function Setup() {
       let data: any;
       try { data = (await callApi('pull')).data; } catch { restore(); setError(t('errConnect')); return; }
       if (Object.keys(data?.settings ?? {}).length > 0 || (data?.wallets ?? []).length > 0) {
+        await discardLocal(); // ทิ้งเศษจากความพยายามก่อนหน้า ไม่ให้ถูกส่งทับของเดิม
         await sync(); // มีข้อมูลเดิม: ใช้ของเดิม ไม่เขียนทับ
         configVersion.value += 1;
         return;
       }
-      restore(); // บันทึกข้อมูลก่อน แล้วค่อยตั้ง config เป็นขั้นสุดท้าย
+      restore();
+      await discardLocal(); // ทิ้งเศษจากความพยายามก่อนหน้า
+      // บันทึกข้อมูลก่อน แล้วค่อยตั้ง config เป็นขั้นสุดท้าย
       await saveSetting('weeklyCeiling', weekly);
       await saveSetting('expectedSalary', sal);
       await saveSetting('startDate', today);
@@ -82,6 +85,7 @@ export function Setup() {
       void sync().catch(() => {});
     } catch {
       restore();
+      await discardLocal().catch(() => {});
       setError(t('errSave'));
     } finally {
       setBusy(false);

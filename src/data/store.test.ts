@@ -43,6 +43,13 @@ const income = (o: Partial<Tx> = {}): Tx => ({ id: 'tx1', date: '2026-12-21', ki
 const friend = (id: string): Friend => ({ id, name: id, remindAfterDays: 7, remindEveryDays: 3 });
 
 describe('store', () => {
+  it('discardLocal clears rows and the outbox', async () => {
+    await S.save('friends', friend('f1'));
+    await S.discardLocal();
+    expect(S.state.value!.friends).toEqual([]);
+    expect(S.outboxCount.value).toBe(0);
+  });
+
   it('save offline queues and updates state immediately', async () => {
     await S.save('friends', friend('f1'));
     expect(S.state.value!.friends.map((f) => f.id)).toEqual(['f1']);
