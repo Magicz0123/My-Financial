@@ -64,6 +64,21 @@ describe('effectOf', () => {
     const e = effectOf(tx({ kind: 'refund', amount: 50000, walletId: 'k', refundOf: orig.id, date: '2027-01-05' }), new Map([[orig.id, orig]]));
     expect(e.variable).toBe(0); expect(e.dashExpense).toBe(-50000); expect(e.wallet).toEqual({ k: 50000 });
   });
+  it('refund of a deleted original returns no weekly budget', () => {
+    const orig = tx({ kind: 'expense', amount: 50000, walletId: 'k', date: '2026-12-22', deleted: true });
+    const e = effectOf(tx({ kind: 'refund', amount: 50000, walletId: 'k', refundOf: orig.id, date: '2026-12-23' }), new Map([[orig.id, orig]]));
+    expect(e.variable).toBe(0); expect(e.wallet).toEqual({ k: 50000 }); expect(e.dashExpense).toBe(-50000);
+  });
+  it('refund of an original dated before startDate returns no weekly budget', () => {
+    const orig = tx({ kind: 'expense', amount: 50000, walletId: 'k', date: '2026-12-20' });
+    const e = effectOf(tx({ kind: 'refund', amount: 50000, walletId: 'k', refundOf: orig.id, date: '2026-12-23' }), new Map([[orig.id, orig]]), '2026-12-21');
+    expect(e.variable).toBe(0); expect(e.wallet).toEqual({ k: 50000 });
+  });
+  it('refund of an original on startDate still returns weekly budget', () => {
+    const orig = tx({ kind: 'expense', amount: 50000, walletId: 'k', date: '2026-12-21' });
+    const e = effectOf(tx({ kind: 'refund', amount: 50000, walletId: 'k', refundOf: orig.id, date: '2026-12-23' }), new Map([[orig.id, orig]]), '2026-12-21');
+    expect(e.variable).toBe(-50000);
+  });
   it('positive adjust counts nowhere but the wallet', () => {
     const e = effectOf(tx({ kind: 'adjust', amount: 2000, walletId: 'k' }), m);
     expect(e.wallet).toEqual({ k: 2000 }); expect(e.variable).toBe(0); expect(e.dashIncome).toBe(0); expect(e.dashExpense).toBe(0);

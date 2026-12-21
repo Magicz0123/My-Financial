@@ -71,4 +71,10 @@ describe('weekRows / weekStatus', () => {
     expect(weekStatus(mk([tx('2026-12-21', 'expense', 26000)]), at('2026-12-21')).color).toBe('red');
     expect(weekStatus(mk([tx('2026-12-21', 'expense', 173000)]), at('2026-12-26')).color).toBe('red'); // todayBudget<=0
   });
+  it('a refund of a pre-start expense in the first week does not inflate the budget', () => {
+    const orig = tx('2026-12-20', 'expense', 50000);
+    const [r] = weekRows(mk([orig, tx('2026-12-22', 'refund', 50000, { refundOf: orig.id })]), '2026-12-22');
+    expect(r.spent).toBe(0);
+    expect(r.budget).toBe(153000);
+  });
 });

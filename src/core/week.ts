@@ -12,7 +12,7 @@ function countedTxs(state: AppState): { tx: Tx; variable: Satang; topup: Satang 
   return state.txs
     .filter((t) => t.date >= state.settings.startDate)
     .map((tx) => {
-      const e = effectOf(tx, byId);
+      const e = effectOf(tx, byId, state.settings.startDate);
       return { tx, variable: e.variable, topup: e.topup };
     });
 }

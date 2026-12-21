@@ -14,7 +14,8 @@ function addTo(rec: Record<string, Satang>, key: string | undefined, v: Satang) 
   rec[key] = (rec[key] ?? 0) + v;
 }
 
-export function effectOf(tx: Tx, txById: Map<string, Tx>): Effect {
+/** startDate: รายการต้นฉบับก่อนวันเริ่มใช้ไม่คืนงบรายอาทิตย์ให้คืนเงิน (ค่าว่าง = ไม่จำกัด) */
+export function effectOf(tx: Tx, txById: Map<string, Tx>, startDate = ''): Effect {
   const e = empty();
   if (tx.deleted) return e;
   const a = tx.amount;
@@ -57,7 +58,8 @@ export function effectOf(tx: Tx, txById: Map<string, Tx>): Effect {
     case 'refund': {
       addTo(e.wallet, tx.walletId, a); e.dashExpense = -a;
       const orig = tx.refundOf ? txById.get(tx.refundOf) : undefined;
-      if (orig && weekStartOf(tx.date) === weekStartOf(orig.date)) e.variable = -a;
+      // คืนงบรายอาทิตย์เฉพาะเมื่อต้นฉบับยังอยู่ ไม่ก่อนวันเริ่มใช้ และอยู่สัปดาห์เดียวกัน
+      if (orig && !orig.deleted && orig.date >= startDate && weekStartOf(tx.date) === weekStartOf(orig.date)) e.variable = -a;
       break;
     }
     case 'adjust':
