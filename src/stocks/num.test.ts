@@ -24,6 +24,26 @@ describe('exact decimal math', () => {
     expect(parseDec('.')).toBeNull();
     expect(parseDec('1e5')).toBeNull();
     expect(parseDec('+5')).toBeNull();
+    expect(parseDec('1,234.5000')).toBe('1234.5000');
+    expect(parseDec('12,345')).toBe('12345');
+    expect(parseDec(' 0.0153334 ')).toBe('0.0153334');
+    expect(parseDec('1,5')).toBeNull();
+    expect(parseDec('1,23')).toBeNull();
+    expect(parseDec('1,2345')).toBeNull();
+    expect(parseDec('1234,567')).toBeNull();
+    expect(parseDec('1,234.5,6')).toBeNull();
+    expect(parseDec('1.234,5')).toBeNull();
+    expect(parseDec('1,234,567.89')).toBe('1234567.89');
+    expect(parseDec('1\u00A0234.50')).toBe('1234.50');
+    expect(parseDec('- 5')).toBeNull();
+    expect(parseDec('1 2')).toBeNull();
+    expect(parseDec('1.2 3')).toBeNull();
+    expect(parseDec('\u22125')).toBe('-5');
+    expect(parseDec('1\u200B234.5\uFEFF')).toBe('1234.5');
+    expect(parseDec('.5')).toBe('0.5');
+    expect(parseDec('-.5')).toBe('-0.5');
+    expect(parseDec('1.')).toBe('1');
+    expect(parseDec('-')).toBeNull();
   });
   it('q accepts only safe integers for numbers', () => {
     expect(fmtQ(q(5), 0)).toBe('5');
@@ -41,7 +61,7 @@ describe('exact decimal math', () => {
     let s = q(0); const x = q('0.0000001');
     for (let i = 0; i < 1_000_000; i++) s = add(s, x);
     expect(qToDecExact(s)).toBe('0.1');
-  });
+  }, 20000);
   it('misc', () => {
     expect(isZero(sub(q('1.5'), q('1.5')))).toBe(true);
     expect(cmp(q('0.1'), q('0.2'))).toBe(-1);

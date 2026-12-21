@@ -11,8 +11,13 @@ const make = (n: bigint, d: bigint): Q => {
 };
 
 export function parseDec(text: string): Dec | null {
-  const s = text.replace(/[,\s]/g, '');
-  return /^-?\d+(\.\d+)?$/.test(s) ? s : null;
+  const t = text.replace(/[\u200B-\u200D\uFEFF]/g, '').replace(/\u2212/g, '-').trim();
+  const m = /^(-?)(\d+|\d{1,3}(?:[,\s\u00A0]\d{3})+)?(?:\.(\d*))?$/.exec(t);
+  if (!m) return null;
+  const [, sign, intRaw, frac] = m;
+  if (intRaw === undefined && !frac) return null; // '', '-', '.'
+  const int = (intRaw ?? '0').replace(/[,\s\u00A0]/g, '');
+  return sign + int + (frac ? '.' + frac : '');
 }
 
 export function q(x: Dec | number | bigint): Q {
