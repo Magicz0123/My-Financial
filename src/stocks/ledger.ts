@@ -31,9 +31,12 @@ const CENT = q('0.01');
 const SCALE = 10n ** 18n;
 const SCALE_Q = q(SCALE);
 const DEFAULT_WHT: Record<Market, Q> = { US: q('0.15'), TH: q('0.10') };
-/** Same-day order: money in first, then income/sales, then purchases, money out last. */
+/**
+ * Same-day order: money in, dividends, corporate actions, then buys AND sells in entry order
+ * (one shared rank, so a same-day round trip never oversells), then money out.
+ */
 const KIND_RANK: Record<StockEventKind, number> = {
-  fx_buy: 0, deposit: 1, dividend: 2, sell: 3, split: 4, free_share: 5, buy: 6, fx_sell: 7, withdraw: 8,
+  fx_buy: 0, deposit: 1, dividend: 2, split: 3, free_share: 4, buy: 5, sell: 5, fx_sell: 6, withdraw: 7,
 };
 
 /**
