@@ -7,7 +7,7 @@ import { q, add, sub, mul, div, isZero } from './num';
 export interface Line { total: Q; incomplete: boolean }
 export interface DividendBlock { grossThb: Q; whtThb: Q; netThb: Q; incomplete: boolean; rows: (DividendRow & { companyTaxRate?: Dec })[] }
 export interface RealizedBlock { gainThb: Q; incomplete: boolean; rows: Realized[]; note?: 'generally_exempt' }
-export interface RemittancePart { source: 'dividend' | 'sale' | 'unused_usd'; principalThb: Q; gainThb: Q; from: string[]; incomplete: boolean }
+export interface RemittancePart { source: 'dividend' | 'sale' | 'unused_usd'; principalThb: Q | null; gainThb: Q | null; from: string[]; incomplete: boolean }
 export interface Remittance { eventId: string; date: DateStr; thb: Q | null; parts: RemittancePart[]; incomplete: boolean }
 export interface TaxYear {
   year: number;
@@ -16,7 +16,7 @@ export interface TaxYear {
   fxGainThb: Line; freeSharesThb: Line; feesThb: Line;
   remittances: Remittance[];
   /** THB moved to a Thai bank (withdraw events) in the year, shown beside the fx_sell based remittances. */
-  withdrawals: { eventId: string; date: DateStr; thb: Q | null }[];
+  withdrawals: { eventId: string; date: DateStr; thb: Q | null; incomplete: boolean }[];
 }
 
 const ZERO = q(0);
@@ -63,7 +63,7 @@ export function taxYear(ledger: Ledger, events: StockEvent[], year: number): Tax
   }));
 
   const remittances: Remittance[] = fxRows.map(f => {
-    const groups = new Map<RemittancePart['source'], RemittancePart>();
+    const groups = new Map<RemittancePart['source'], RemittancePart & { principalThb: Q; gainThb: Q }>();
     let covered = ZERO;
     for (const lot of f.lots) {
       covered = add(covered, lot.usd);
@@ -73,28 +73,30 @@ export function taxYear(ledger: Ledger, events: StockEvent[], year: number): Tax
       if (!g) { g = { source, principalThb: ZERO, gainThb: ZERO, from: [], incomplete: src === undefined }; groups.set(source, g); }
       if (!g.from.includes(lot.sourceId)) g.from.push(lot.sourceId);
       const cost = lot.thbCost;
+      const share = f.thbReceived ? div(mul(f.thbReceived, lot.usd), f.usd) : null; // this lot's share of the THB received
+      if (!share) { g.incomplete = true; continue; }
       if (source === 'dividend') {
-        if (cost) g.gainThb = add(g.gainThb, cost); else g.incomplete = true;
+        g.gainThb = add(g.gainThb, share);
       } else if (source === 'sale') {
         const r = ledger.realized.find(x => x.eventId === lot.sourceId);
-        if (!cost || !r || isZero(r.proceedsNative)) { g.incomplete = true; continue; }
-        g.principalThb = add(g.principalThb, div(mul(cost, r.costNative), r.proceedsNative));
-        if (r.gainNative) g.gainThb = add(g.gainThb, div(mul(cost, r.gainNative), r.proceedsNative)); else g.incomplete = true;
+        if (!cost || !r || isZero(r.proceedsNative) || !r.gainNative) { g.incomplete = true; continue; }
+        const principal = div(mul(cost, r.costNative), r.proceedsNative);
+        g.principalThb = add(g.principalThb, principal);
+        g.gainThb = add(g.gainThb, sub(share, principal));
       } else {
-        const share = f.thbReceived ? div(mul(f.thbReceived, lot.usd), f.usd) : null;
-        if (!cost || !share) { g.incomplete = true; continue; }
+        if (!cost) { g.incomplete = true; continue; }
         g.principalThb = add(g.principalThb, cost);
         g.gainThb = add(g.gainThb, sub(share, cost));
       }
     }
-    const parts = [...groups.values()];
+    const parts = [...groups.values()].map(p => (f.thbReceived ? p : { ...p, principalThb: null, gainThb: null, incomplete: true }));
     const uncovered = div(sub(f.usd, covered), f.usd).n !== 0n; // USD not backed by any lot (missing_fx)
     return { eventId: f.eventId, date: f.date, thb: f.thbReceived, parts, incomplete: uncovered || f.thbReceived === null || parts.some(p => p.incomplete) };
   });
 
   const withdrawals = events.filter(e => !e.deleted && e.kind === 'withdraw' && inYear(e.date, year))
     .sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : a.id < b.id ? -1 : 1))
-    .map(e => ({ eventId: e.id, date: e.date, thb: tryQ(e.thb) ?? tryQ(e.amount) }));
+    .map(e => { const thb = tryQ(e.thb); return { eventId: e.id, date: e.date, thb, incomplete: thb === null }; });
 
   return {
     year,

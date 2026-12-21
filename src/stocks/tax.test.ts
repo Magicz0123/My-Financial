@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { computeLedger } from './ledger';
 import { taxYear } from './tax';
 import type { StockEvent } from './types';
-import { q, div } from './num';
+import { q, div, add, sub } from './num';
 
 let seq = 0;
 const ev = (p: Partial<StockEvent> & Pick<StockEvent, 'kind'>): StockEvent => {
@@ -84,7 +84,7 @@ describe('taxYear', () => {
     expect(r.incomplete).toBe(false);
     expect(r.parts).toEqual([{ source: 'unused_usd', principalThb: q(16000), gainThb: q(1250), from: ['B'], incomplete: false }]);
     expect(t.fxGainThb.total).toEqual(q(1250));
-    expect(t.withdrawals).toEqual([{ eventId: 'W', date: '2026-02-02', thb: q(17250) }]);
+    expect(t.withdrawals).toEqual([{ eventId: 'W', date: '2026-02-02', thb: q(17250), incomplete: false }]);
   });
 
   it('remittance of sale money splits principal and gain; mixed dividend, sale and unused lots', () => {
@@ -104,9 +104,12 @@ describe('taxYear', () => {
     expect(r.parts).toHaveLength(3);
     // received share: B 17250, D 2932.5, S 14317.5
     expect(by.unused_usd).toMatchObject({ principalThb: q(16000), gainThb: q(1250), from: ['B'] });
-    expect(by.dividend).toMatchObject({ principalThb: q(0), gainThb: q(2805), from: ['D'] });
-    expect(by.sale.principalThb).toEqual(div(q(35275), q(3))); // 14110 * 500/600
-    expect(by.sale.gainThb).toEqual(div(q(7055), q(3))); // 14110 * 100/600
+    expect(by.dividend).toMatchObject({ principalThb: q(0), gainThb: q('2932.5'), from: ['D'] });
+    // sale: principal = 14110 * 500/600 = 35275/3; gain = share 14317.5 - principal
+    expect(by.sale.principalThb).toEqual(div(q(35275), q(3)));
+    expect(by.sale.gainThb).toEqual(sub(q('14317.5'), div(q(35275), q(3))));
+    // invariant: parts add up to the THB received, exactly
+    expect(r.parts.reduce((a, p) => add(a, add(p.principalThb!, p.gainThb!)), q(0))).toEqual(q(34500));
     expect(by.sale.from).toEqual(['S']);
     // total FX gain of the sell: 34500 - (16000+2805+14110)
     expect(t.fxGainThb.total).toEqual(q(1585));
@@ -124,5 +127,27 @@ describe('taxYear', () => {
     expect(r.parts[0].source).toBe('sale');
     expect(r.parts[0].incomplete).toBe(true);
     expect(t.fxGainThb.incomplete).toBe(true);
+  });
+
+  it('withdraw without thb is null and incomplete (no fallback to amount)', () => {
+    const t = run([ev({ kind: 'withdraw', id: 'W', amount: '500' })]);
+    expect(t.withdrawals).toEqual([{ eventId: 'W', date: '2026-01-02', thb: null, incomplete: true }]);
+  });
+
+  it('remittance parts sum to thb received when rates moved, and null thb nulls every part', () => {
+    const base = [
+      ev({ kind: 'fx_buy', id: 'B', date: '2026-01-03', usd: '300', thb: '9000', rate: '30', rateSource: 'slip' }),
+      ev({ kind: 'dividend', ...AAPL, id: 'D', date: '2026-01-04', gross: '60', wht: '0', net: '60', rate: '31', rateSource: 'slip' }),
+    ];
+    const t = run([...base, ev({ kind: 'fx_sell', id: 'R', date: '2026-01-10', usd: '360', thb: '10000', rate: '27.7778', rateSource: 'slip' })]);
+    const r = t.remittances[0];
+    expect(r.incomplete).toBe(false);
+    expect(r.parts.reduce((a, p) => add(a, add(p.principalThb!, p.gainThb!)), q(0))).toEqual(q(10000));
+    // unused: principal 9000, gain 10000*300/360 - 9000 ; dividend gain 10000*60/360
+    expect(r.parts.find(p => p.source === 'dividend')!.gainThb).toEqual(div(q(10000 * 60), q(360)));
+    const t2 = run([...base, ev({ kind: 'fx_sell', id: 'R', date: '2026-01-10', usd: '360' })]);
+    const r2 = t2.remittances[0];
+    expect(r2.thb).toBeNull(); expect(r2.incomplete).toBe(true);
+    expect(r2.parts.every(p => p.principalThb === null && p.gainThb === null && p.incomplete)).toBe(true);
   });
 });

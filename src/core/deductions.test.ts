@@ -43,4 +43,31 @@ describe('deductionsYear', () => {
     ], cats, {}, 2026);
     expect(r).toEqual([{ type: 'life_insurance', total: 1 }]);
   });
+
+  it('counts bills, savings_spend and extra_spend; own share of split expenses; ignores other kinds', () => {
+    const r = deductionsYear([
+      tx({ categoryId: 'ins', kind: 'bill', amount: 1000 }),
+      tx({ categoryId: 'ins', kind: 'savings_spend', amount: 200 }),
+      tx({ categoryId: 'ins', kind: 'extra_spend', amount: 30 }),
+      tx({ categoryId: 'ins', kind: 'expense', amount: 1000, splits: [{ friendId: 'f', amount: 400 }] }), // own 600
+      tx({ categoryId: 'ins', kind: 'friend_paid', amount: 5000 }),
+      tx({ categoryId: 'ins', kind: 'transfer', amount: 5000 }),
+      tx({ categoryId: 'ins', kind: 'topup', amount: 5000 }),
+      tx({ categoryId: 'ins', kind: 'adjust', amount: 5000 }),
+      tx({ categoryId: 'ins', kind: 'settle_in', amount: 5000 }),
+      tx({ categoryId: 'ins', kind: 'settle_out', amount: 5000 }),
+    ], cats, {}, 2026);
+    expect(r).toEqual([{ type: 'life_insurance', total: 1830 }]);
+  });
+
+  it('subtracts refunds, using the original category when the refund has none; totals are signed', () => {
+    const r = deductionsYear([
+      tx({ id: 'o', categoryId: 'ins', amount: 1000 }),
+      tx({ kind: 'refund', categoryId: 'ins', amount: 100 }),
+      tx({ kind: 'refund', refundOf: 'o', amount: 50 }),
+    ], cats, {}, 2026);
+    expect(r).toEqual([{ type: 'life_insurance', total: 850 }]);
+    const neg = deductionsYear([tx({ kind: 'refund', categoryId: 'don', amount: 70 })], cats, {}, 2026);
+    expect(neg).toEqual([{ type: 'donation', total: -70 }]);
+  });
 });
