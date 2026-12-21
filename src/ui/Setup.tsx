@@ -45,7 +45,9 @@ export function Setup() {
     for (const r of rows) {
       const opening = r.opening.trim() === '' ? 0 : parseBaht(r.opening, { allowZero: true });
       if (opening === null) return fail(t('errOpening'));
-      wallets.push({ id: r.key, name: r.name.trim(), type: r.type, role: r.role, openingBalance: opening }); // id คงที่ตลอดอายุหน้านี้ ลองซ้ำได้ไม่ซ้ำซ้อน
+      // setup() ของ Apps Script วางกระเป๋าเงินออม/รายได้เสริมไว้แล้ว (w-savings / w-extra): ใช้ id เดิมเพื่อเขียนทับ ไม่ให้ซ้ำ
+      const id = r.role === 'savings' ? 'w-savings' : r.role === 'extra' ? 'w-extra' : r.key;
+      wallets.push({ id, name: r.name.trim(), type: r.type, role: r.role, openingBalance: opening }); // id คงที่ตลอดอายุหน้านี้ ลองซ้ำได้ไม่ซ้ำซ้อน
     }
     if (!wallets.some((w) => w.role === 'normal')) return fail(t('errNoNormal'));
     const sav = wallets.filter((w) => w.role === 'savings');
@@ -64,7 +66,8 @@ export function Setup() {
       localStorage.setItem('fin.token', token.trim());
       let data: any;
       try { data = (await callApi('pull')).data; } catch { restore(); setError(t('errConnect')); return; }
-      if (Object.keys(data?.settings ?? {}).length > 0 || (data?.wallets ?? []).length > 0) {
+      // รับช่วงเฉพาะเมื่อมี settings แล้ว (กระเป๋าที่ setup() วางไว้ล่วงหน้าไม่นับ)
+      if (Object.keys(data?.settings ?? {}).length > 0) {
         await discardLocal(); // ทิ้งเศษจากความพยายามก่อนหน้า ไม่ให้ถูกส่งทับของเดิม
         // มีข้อมูลเดิม: คง config ไว้ (ตัดสินแล้ว) แล้วส่งต่อให้ sync เบื้องหลัง ไม่เขียนทับ และไม่ restore แม้ sync ล้ม
         localStorage.setItem('fin.apiUrl', apiUrl.trim());

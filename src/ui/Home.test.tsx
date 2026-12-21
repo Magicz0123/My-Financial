@@ -136,6 +136,28 @@ describe('Setup', () => {
     expect(calls).not.toContain('upsert');
   });
 
+  it('first install over seeded wallets keeps the user setup and reuses seeded ids', async () => {
+    stubServer({ ok: true, data: { ...emptyPull.data, wallets: [
+      { id: 'w-savings', name: 'เงินออม', type: 'bank', role: 'savings', openingBalance: 0 },
+      { id: 'w-extra', name: 'รายได้พิเศษ', type: 'bank', role: 'extra', openingBalance: 0 },
+    ] } });
+    const q = render(<Home />);
+    fillValid(q);
+    fireEvent.input(q.getAllByLabelText('ยอดตั้งต้น (บาท)')[2], { target: { value: '1000' } });
+    submit(q);
+    await waitFor(() => expect(q.queryByLabelText('โทเคน')).toBeNull());
+    const s = state.value!;
+    expect(s.settings.weeklyCeiling).toBe(141200);
+    expect(s.settings.expectedSalary).toBe(3000000);
+    expect(s.settings.savingsWalletId).toBe('w-savings');
+    expect(s.settings.extraWalletId).toBe('w-extra');
+    expect(s.wallets).toHaveLength(4);
+    expect(s.wallets.filter((w) => w.role === 'savings').map((w) => w.id)).toEqual(['w-savings']);
+    expect(s.wallets.filter((w) => w.role === 'extra').map((w) => w.id)).toEqual(['w-extra']);
+    expect(s.wallets.find((w) => w.id === 'w-savings')!.name).toBe('บัญชีเงินออม');
+    expect(s.wallets.find((w) => w.id === 'w-savings')!.openingBalance).toBe(100000);
+  });
+
   it.each([
     ['non-https URL', (q: any) => fireEvent.input(q.getByLabelText('ที่อยู่ API (URL)'), { target: { value: 'http://x.test' } }), 'กรอกที่อยู่ API'],
     ['empty token', (q: any) => fireEvent.input(q.getByLabelText('โทเคน'), { target: { value: ' ' } }), 'กรอกโทเคน'],
