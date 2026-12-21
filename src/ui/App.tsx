@@ -1,6 +1,8 @@
 import { useEffect } from 'preact/hooks';
 import { getConfig } from '../data/api';
 import { loadLocal, startAutoSync, sync } from '../data/store';
+import { Bills } from './Bills';
+import { Friends } from './Friends';
 import { Home } from './Home';
 import { Pending } from './Pending';
 import { QuickAdd } from './QuickAdd';
@@ -19,6 +21,8 @@ export function App() {
   if (route.value === '#/add') return <QuickAdd />;
   if (route.value === '#/wallets') return <Wallets />;
   if (route.value === '#/pending') return <Pending />;
+  if (route.value === '#/friends') return <Friends />;
+  if (route.value === '#/bills') return <Bills />;
   return (
     <main class="page">
       <p class="muted">{t('comingSoon')}</p>
