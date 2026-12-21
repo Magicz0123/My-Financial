@@ -143,3 +143,25 @@ select.chip, input.chip { padding-right: 10px; }
 .pf-row-head { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .pf-line { display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin: 0; }
 .pf-hist { color: var(--ink); text-decoration: none; }
+
+/* ภาษีและลดหย่อน */
+.tax-line { display: grid; gap: 2px; margin-bottom: 8px; }
+.tax-note { margin: 0 14px; }
+.tax-rows { margin: 0 0 12px; }
+.tax-rows summary { min-height: var(--tap); display: flex; align-items: center; cursor: pointer; color: var(--muted); }
+.tax-rem { display: grid; gap: 4px; padding: 6px 0; }
+.tax-ded { gap: 8px; flex-wrap: wrap; }
+
+/* พิมพ์ / บันทึก PDF: สีสว่างเสมอ ไม่ว่าธีมไหน ซ่อนปุ่มและตัวเลือก */
+@media print {
+  :root, :root[data-theme] {
+    --bg: #fff; --surface: #fff; --ink: #000; --muted: #333; --line: #bbb; --track: #ddd;
+    --accent: #000; --on-accent: #fff; --warn: #5a3d00; --over: #7a2a00; --good: #0a5a30;
+  }
+  html, body { background: #fff !important; color: #000 !important; }
+  .no-print, .btn, .btn-quiet { display: none !important; }
+  .fig { border-bottom: 0; }
+  .fig-exact { display: none; }
+  .tax-page { max-width: none; padding: 0; }
+  .row, .pf-row { break-inside: avoid; border: 1px solid #ddd; }
+}

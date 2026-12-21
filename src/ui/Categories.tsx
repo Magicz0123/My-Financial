@@ -16,6 +16,7 @@ export function Categories() {
   const [color, setColor] = useState(DEFAULT_COLOR);
   const [parentId, setParentId] = useState('');
   const [kind, setKind] = useState<Category['kind']>('expense');
+  const [dedType, setDedType] = useState('');
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState('');
   const [error, setError] = useState('');
@@ -33,7 +34,7 @@ export function Categories() {
   const openForm = (c?: Category) => {
     setEditing({ id: c?.id ?? null }); setMsg(''); setError('');
     setName(c?.name ?? ''); setEmoji(c?.emoji ?? ''); setColor(c?.color ?? DEFAULT_COLOR);
-    setParentId(c?.parentId ?? ''); setKind(c?.kind ?? 'expense');
+    setParentId(c?.parentId ?? ''); setKind(c?.kind ?? 'expense'); setDedType(c?.deductionType ?? '');
   };
 
   async function run(fn: () => Promise<void>) {
@@ -58,6 +59,7 @@ export function Categories() {
         ...(parent ? { parentId: parent.id } : {}),
       } as Category;
       if (!parent) delete row.parentId;
+      if (dedType) row.deductionType = dedType; else delete row.deductionType;
       await save('categories', row);
       // เปลี่ยนสีหมวดหลัก → หมวดย่อยตามสีนั้น
       if (existing && !parent && existing.color !== row.color) {
@@ -132,6 +134,12 @@ export function Categories() {
                 <input type="color" value={color} onInput={(e) => setColor((e.currentTarget as HTMLInputElement).value)} />
               </label>
             )}
+          <label class="field">{t('tx2CatLabel')}
+            <select value={dedType} onChange={(e) => setDedType((e.currentTarget as HTMLSelectElement).value)}>
+              <option value="">{t('tx2CatNone')}</option>
+              {Object.entries(strings.tx2Types).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+            </select>
+          </label>
           {msg && <p class="muted small" role="status">{msg}</p>}
           {error && <p class="error" role="alert">{error}</p>}
           <button type="button" class="btn" disabled={busy} onClick={submit}>{t('ctSave')}</button>

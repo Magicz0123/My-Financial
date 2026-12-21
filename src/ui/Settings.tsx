@@ -4,7 +4,7 @@ import { bkkDate, firstMonthKey, isDateStr, monthKey, weekStartOf } from '../cor
 import { weekRows } from '../core/week';
 import { getConfig } from '../data/api';
 import { saveOverride, saveSetting, state, sync, syncError } from '../data/store';
-import { t } from './strings';
+import { strings, t } from './strings';
 import { THEMES, applyTheme, loadTheme, type ThemeId } from './theme';
 
 const THEME_LABEL = { wheat: 'themeWheat', mist: 'themeMist', night: 'themeNight', lavender: 'themeLavender', green: 'themeGreen' } as const;
@@ -22,6 +22,7 @@ export function Settings() {
   const [monthText, setMonthText] = useState('');
   const [url, setUrl] = useState(cfg?.apiUrl ?? '');
   const [token, setToken] = useState(cfg?.token ?? '');
+  const [caps, setCaps] = useState<Record<string, string>>(() => Object.fromEntries(Object.keys(strings.tx2Types).map((k) => [k, s?.settings.deductionCaps?.[k] !== undefined ? bahtText(s.settings.deductionCaps[k]) : ''])));
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<Record<string, string>>({});
   const [syncMsg, setSyncMsg] = useState('');
@@ -56,6 +57,17 @@ export function Settings() {
       await saveSetting('weeklyCeiling', c);
       await saveSetting('expectedSalary', sal);
     }, t('stSaved'));
+  };
+
+  const saveCaps = () => {
+    const out: Record<string, number> = {};
+    for (const [k, text] of Object.entries(caps)) {
+      if (text.trim() === '') continue; // ว่าง = ไม่ตั้งเพดาน
+      const v = parseBaht(text, { allowZero: true });
+      if (v === null) { note('caps', t('tx2CapsBad')); return; }
+      out[k] = v;
+    }
+    return run('caps', () => saveSetting('deductionCaps', out), t('stSaved'));
   };
 
   const saveStart = () => {
@@ -127,6 +139,18 @@ export function Settings() {
         </label>
         {status('budget')}
         <button type="button" class="btn" disabled={busy} onClick={saveBudget}>{t('stSaveBudget')}</button>
+      </section>
+
+      <section class="qa-panel" aria-labelledby="st-caps">
+        <h2 id="st-caps" class="section-title">{t('tx2CapsTitle')}</h2>
+        <p class="muted small">{t('tx2CapsHint')}</p>
+        {Object.entries(strings.tx2Types).map(([k, label]) => (
+          <label class="field" key={k}>{label}
+            <input type="text" inputMode="decimal" autoComplete="off" aria-label={t('tx2CapAria', label)} value={caps[k] ?? ''} onInput={(e) => { const v = (e.currentTarget as HTMLInputElement).value; setCaps((c) => ({ ...c, [k]: v })); }} />
+          </label>
+        ))}
+        {status('caps')}
+        <button type="button" class="btn" disabled={busy} onClick={saveCaps}>{t('tx2CapsSave')}</button>
       </section>
 
       <section class="qa-panel" aria-labelledby="st-start">

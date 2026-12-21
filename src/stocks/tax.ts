@@ -10,7 +10,7 @@ export interface RealizedBlock { gainThb: Q; incomplete: boolean; rows: Realized
 export interface RemittancePart { source: 'dividend' | 'sale' | 'unused_usd'; principalThb: Q | null; gainThb: Q | null; from: string[]; incomplete: boolean }
 export interface Remittance { eventId: string; date: DateStr; thb: Q | null; parts: RemittancePart[]; incomplete: boolean }
 export interface TaxYear {
-  year: number;
+  year: number; month?: number;
   dividendsUS: DividendBlock; dividendsTH: DividendBlock;
   realizedUS: RealizedBlock; realizedTH: RealizedBlock & { note: 'generally_exempt' };
   fxGainThb: Line; freeSharesThb: Line; feesThb: Line;
@@ -20,7 +20,8 @@ export interface TaxYear {
 }
 
 const ZERO = q(0);
-const inYear = (d: DateStr, year: number) => d.slice(0, 4) === String(year);
+/** month 1-12 limits to that month of the year; undefined = whole year */
+const inPeriod = (d: DateStr, year: number, month?: number) => d.slice(0, 4) === String(year) && (month === undefined || d.slice(5, 7) === String(month).padStart(2, '0'));
 const tryQ = (d: Dec | undefined): Q | null => { if (d === undefined || d === '') return null; try { return q(d); } catch { return null; } };
 
 function sumKnown(xs: (Q | null)[]): Line {
@@ -29,7 +30,8 @@ function sumKnown(xs: (Q | null)[]): Line {
   return { total, incomplete };
 }
 
-export function taxYear(ledger: Ledger, events: StockEvent[], year: number): TaxYear {
+export function taxYear(ledger: Ledger, events: StockEvent[], year: number, month?: number): TaxYear {
+  const inYear = (d: DateStr, y: number) => inPeriod(d, y, month);
   const evById = new Map(events.filter(e => !e.deleted).map(e => [e.id, e]));
   const warned = (id: string, code: string) => ledger.warnings.some(w => w.eventId === id && w.code === code);
 
@@ -99,7 +101,7 @@ export function taxYear(ledger: Ledger, events: StockEvent[], year: number): Tax
     .map(e => { const thb = tryQ(e.thb); return { eventId: e.id, date: e.date, thb, incomplete: thb === null }; });
 
   return {
-    year,
+    year, ...(month !== undefined ? { month } : {}),
     dividendsUS: dividendBlock('US'), dividendsTH: dividendBlock('TH'),
     realizedUS: realizedBlock('US'), realizedTH: { ...realizedBlock('TH'), note: 'generally_exempt' },
     fxGainThb: fxGain, freeSharesThb, feesThb: { total: fees, incomplete: feesIncomplete },

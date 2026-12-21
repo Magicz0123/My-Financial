@@ -12,7 +12,7 @@ export const REFRESH_MS = 15 * 60 * 1000;
 
 let figSeq = 0;
 /** ตัวเลขที่แตะแล้วเห็นค่าเต็ม: ปุ่ม aria-expanded/aria-controls ชี้ไปที่ข้อความค่าเต็ม (role=status) */
-function Fig({ a, text, class: cls }: { a: Q; text: string; class?: string }) {
+export function Fig({ a, text, class: cls }: { a: Q; text: string; class?: string }) {
   const [open, setOpen] = useState(false);
   const [id] = useState(() => `fig-${++figSeq}`);
   return (
@@ -155,6 +155,7 @@ export function Portfolio() {
       <div class="qa-chips">
         <a class="btn-quiet" href="#/stocks/inbox">{t('pfUpload')}</a>
         <a class="btn-quiet" href="#/stocks/new">{t('pfAdd')}</a>
+        <a class="btn-quiet" href="#/stocks/tax">{t('tx2Link')}</a>
       </div>
 
       <div class="pf-tabs" role="group">

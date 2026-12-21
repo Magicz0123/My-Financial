@@ -22,6 +22,7 @@ export function Summary() {
           <span class="muted small">{t('pfSummaryHint')}</span>
         </a>
       ) : <p class="muted">{t('pfSummaryEmpty')}</p>}
+      {has && <p><a class="btn-quiet" href="#/stocks/tax">{t('tx2Link')}</a></p>}
       <p><a class="btn-quiet" href="#/">{t('backHome')}</a></p>
     </main>
   );

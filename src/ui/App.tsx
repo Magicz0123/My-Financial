@@ -11,6 +11,7 @@ import { QuickAdd } from './QuickAdd';
 import { route } from './router';
 import { StockEventForm } from './StockEventForm';
 import { StockInbox } from './StockInbox';
+import { TaxYear } from './TaxYear';
 import { Summary } from './Summary';
 import { Settings } from './Settings';
 import { t } from './strings';
@@ -40,6 +41,7 @@ export function App() {
   if (route.value === '#/bills') return <Bills />;
   if (route.value === '#/stocks/inbox') return <StockInbox />;
   if (route.value === '#/stocks') return <Portfolio />;
+  if (route.value === '#/stocks/tax') return <TaxYear />;
   if (route.value === '#/stocks/new') return <StockEventForm key="new" />;
   if (route.value.startsWith('#/stocks/edit/')) {
     const id = decodeURIComponent(route.value.slice('#/stocks/edit/'.length));

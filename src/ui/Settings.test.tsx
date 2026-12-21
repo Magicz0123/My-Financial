@@ -158,4 +158,24 @@ describe('Settings', () => {
     expect((document.querySelector('meta[name="theme-color"]') as HTMLMetaElement).content).toBe('#1F2326');
     expect((getByLabelText('กลางคืน') as HTMLInputElement).checked).toBe(true);
   });
+
+  it('saves deduction caps in satang; empty removes the cap', async () => {
+    const c = render(<Settings />);
+    type(c.getByLabelText('เพดานRMF (บาท)'), '100,000');
+    type(c.getByLabelText('เพดานประกันชีวิต (บาท)'), '100000.50');
+    fireEvent.click(c.getByText('บันทึกเพดานลดหย่อน'));
+    await waitFor(() => expect(state.value!.settings.deductionCaps).toEqual({ rmf: 10000000, life_insurance: 10000050 }));
+    await idle(c);
+    type(c.getByLabelText('เพดานRMF (บาท)'), '');
+    fireEvent.click(c.getByText('บันทึกเพดานลดหย่อน'));
+    await waitFor(() => expect(state.value!.settings.deductionCaps).toEqual({ life_insurance: 10000050 }));
+  });
+
+  it('rejects a bad cap without saving', async () => {
+    const c = render(<Settings />);
+    type(c.getByLabelText('เพดานRMF (บาท)'), 'abc');
+    fireEvent.click(c.getByText('บันทึกเพดานลดหย่อน'));
+    expect(c.getByText('เพดานต้องเป็นตัวเลขบาท เช่น 100000 หรือเว้นว่าง')).toBeTruthy();
+    expect(state.value!.settings.deductionCaps).toBeUndefined();
+  });
 });

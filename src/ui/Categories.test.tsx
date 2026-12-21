@@ -92,4 +92,19 @@ describe('Categories', () => {
     await findByText('ใส่ชื่อหมวดก่อนนะ');
     expect(state.value!.categories).toHaveLength(2);
   });
+
+  it('saves the tax-deduction type on a category, and clears it', async () => {
+    const c = render(<Categories />);
+    const { getAllByText, getByText, getByLabelText } = c;
+    fireEvent.click(getAllByText('แก้ไข')[0]);
+    fireEvent.change(getByLabelText('ใช้ลดหย่อนภาษี'), { target: { value: 'rmf' } });
+    fireEvent.click(getByText('บันทึกหมวด'));
+    await waitFor(() => expect(cat('c1').deductionType).toBe('rmf'));
+    await idle(c);
+    fireEvent.click(getAllByText('แก้ไข')[0]);
+    expect((getByLabelText('ใช้ลดหย่อนภาษี') as HTMLSelectElement).value).toBe('rmf');
+    fireEvent.change(getByLabelText('ใช้ลดหย่อนภาษี'), { target: { value: '' } });
+    fireEvent.click(getByText('บันทึกหมวด'));
+    await waitFor(() => expect(cat('c1').deductionType).toBeUndefined());
+  });
 });
