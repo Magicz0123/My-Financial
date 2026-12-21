@@ -36,15 +36,34 @@ const DEFAULT_SETTINGS: Settings = {
 /** v1 = เฟส 1, v2 = เพิ่ม stock_events/stock_inbox. upgrade สร้างเฉพาะ store ที่ยังไม่มี — ไม่ลบ/ล้าง store เดิมเด็ดขาด */
 const DB_VERSION = 2;
 let dbp: Promise<IDBPDatabase> | null = null;
+/** true = อัปเกรดฐานข้อมูลค้างเพราะแอพยังเปิดอยู่ในแท็บ/หน้าต่างอื่น (UI แสดงข้อความ dbBlocked) */
+export const dbBlocked = signal(false);
+let reloadPage: () => void = () => { try { location.reload(); } catch { /* ไม่มี location */ } };
+/** เฉพาะเทสต์: แทนการรีโหลดหน้า */
+export function setReloadForTest(fn: () => void): void { reloadPage = fn; }
 function db(): Promise<IDBPDatabase> {
-  return (dbp ??= openDB('fin', DB_VERSION, {
+  if (dbp) return dbp;
+  const p: Promise<IDBPDatabase> = openDB('fin', DB_VERSION, {
     upgrade(d) {
       const ensure = (name: string, keyPath: string) => { if (!d.objectStoreNames.contains(name)) d.createObjectStore(name, { keyPath }); };
       for (const t of TABLES) ensure(t, 'id');
       for (const t of KV) ensure(t, 'key');
       ensure('outbox', 'k');
     },
-  }));
+    // แท็บเก่ายังเปิดฐานเวอร์ชันเดิมไว้: รอจนกว่าจะปิด
+    blocked() { dbBlocked.value = true; },
+    // แท็บใหม่ต้องการอัปเกรด: ปล่อยการเชื่อมต่อนี้แล้วโหลดหน้าใหม่ (ได้โค้ดใหม่ด้วย)
+    blocking() {
+      if (dbp === p) dbp = null;
+      void p.then((d) => d.close());
+      reloadPage();
+    },
+  }).then(
+    (d) => { dbBlocked.value = false; return d; },
+    (e) => { if (dbp === p) dbp = null; throw e; }, // เปิดไม่สำเร็จ: ให้ลองใหม่ได้
+  );
+  dbp = p;
+  return p;
 }
 
 let seq = 0;

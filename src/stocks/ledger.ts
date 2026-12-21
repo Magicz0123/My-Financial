@@ -55,7 +55,7 @@ const NUM_FIELDS = ['shares', 'price', 'amount', 'thb', 'usd', 'rate', 'commissi
 const minQ = (a: Q, b: Q) => (cmp(a, b) <= 0 ? a : b);
 const absQ = (a: Q): Q => (a.n < 0n ? { n: -a.n, d: a.d } : a);
 const pos = (a: Q | null): Q | null => (a && a.n > 0n ? a : null);
-const marketOf = (e: StockEvent): Market => e.market ?? (e.symbol?.includes(':') ? 'US' : 'TH');
+export const marketOf = (e: Pick<StockEvent, 'market' | 'symbol'>): Market => e.market ?? (e.symbol?.includes(':') ? 'US' : 'TH');
 const tryQ = (d: Dec | null | undefined): Q | null | 'bad' => {
   if (d === undefined || d === null || d === '') return null;
   try { return q(d); } catch { return 'bad'; }
@@ -99,8 +99,8 @@ export function computeLedger(events: StockEvent[], dailyRate: (date: DateStr) =
     const d = daily(e.date);
     return d ? { r: d, daily: true } : null;
   };
-  /** For USD not covered by lots: daily rate first (missing_fx rule), else the slip rate. */
-  const shortfallRate = (e: StockEvent): Q | null => daily(e.date) ?? pos(val(e, e.rate));
+  /** For USD not covered by lots: the event's slip rate first, else the daily rate (deterministic: no daily fetch needed when the slip has a rate). */
+  const shortfallRate = (e: StockEvent): Q | null => pos(val(e, e.rate)) ?? daily(e.date);
   const holdingOf = (e: StockEvent): Holding => {
     const market = marketOf(e), symbol = e.symbol ?? '';
     const key = market + '|' + symbol;

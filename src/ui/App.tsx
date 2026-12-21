@@ -1,6 +1,6 @@
 import { useEffect } from 'preact/hooks';
 import { getConfig } from '../data/api';
-import { loadLocal, startAutoSync, state, sync } from '../data/store';
+import { dbBlocked, loadLocal, startAutoSync, state, sync } from '../data/store';
 import { Bills } from './Bills';
 import { Categories } from './Categories';
 import { Friends } from './Friends';
@@ -20,6 +20,8 @@ export function App() {
     return () => { if (typeof stop === 'function') stop(); };
   }, []);
 
+  // ฐานข้อมูลอัปเกรดไม่ได้เพราะแอพเปิดค้างอยู่ที่อื่น: บอกผู้ใช้แทนการค้างหน้าโหลด
+  if (dbBlocked.value && !state.value) return <main class="page"><p class="error" role="alert">{t('dbBlocked')}</p></main>;
   if (route.value === '#/' || route.value === '') return <Home />;
   if (route.value === '#/add' || route.value.startsWith('#/add?')) {
     // key: เปลี่ยนรายการที่แก้ หรือข้อมูลเพิ่งโหลดเสร็จ → เริ่มฟอร์มใหม่ด้วยค่าที่ถูกต้อง

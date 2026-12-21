@@ -109,6 +109,19 @@ describe('computeLedger', () => {
     expect(l.usdLots).toEqual([]);
   });
 
+  it('missing fx lot uses the slip rate before the daily rate (deterministic)', () => {
+    const l = computeLedger([
+      fxBuy('100', '3200', '32'),
+      ev({ id: 'B', kind: 'buy', ...AAPL, shares: '1.5', price: '100', rate: '34' }),
+    ], () => '35');
+    // 100 USD from the lot at 32 = 3200, the 50 USD shortfall at the slip rate 34 = 1700
+    expect(l.holdings[0].costThb).toEqual(q('4900'));
+    expect(computeLedger([
+      fxBuy('100', '3200', '32'),
+      ev({ id: 'B', kind: 'buy', ...AAPL, shares: '1.5', price: '100', rate: '34' }),
+    ], noRate).holdings[0].costThb).toEqual(q('4900'));
+  });
+
   it('oversell warns and never goes negative', () => {
     const l = computeLedger([
       fxBuy('100', '3200', '32'),

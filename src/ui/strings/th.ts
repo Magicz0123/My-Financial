@@ -328,4 +328,7 @@ export const th = {
   skAiNotConfigured: 'ยังไม่ได้ตั้งค่า Gemini API key ใน Apps Script จึงอ่านสลิปไม่ได้',
   skSlipsBusy: 'ระบบไม่ว่าง อ่านสลิปได้ไม่ครบ ลองอัปโหลดอีกครั้ง (รูปที่อ่านแล้วจะไม่ซ้ำ)',
   skSlipsFailed: 'อัปโหลดสลิปไม่สำเร็จ ลองอีกครั้ง',
+  skInboxDiscarded: 'รายการนี้ถูกทิ้งไปแล้ว ยืนยันไม่ได้',
+  skFileTooBig: (names: string) => `ไฟล์ใหญ่เกินไป: ${names}`,
+  dbBlocked: 'ปิดแอพนี้ในแท็บหรือหน้าต่างอื่นก่อน แล้วเปิดใหม่อีกครั้ง',
 };

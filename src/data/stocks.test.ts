@@ -242,4 +242,124 @@ describe('stocks data layer', () => {
     expect(K.ledger.value.holdings.map((h) => h.symbol)).toEqual(['PTT']);
     expect(K.portfolio.value.rows).toHaveLength(1);
   });
+
+  it('refreshPrices asks daily dates only for events that need USD/THB and lack a slip rate', async () => {
+    await K.saveStockEvent(ev({ id: 't1', kind: 'buy', market: 'TH', symbol: 'PTT', shares: '1', amount: '34', date: '2026-11-01' }));
+    await K.saveStockEvent(ev({ id: 'd1', kind: 'deposit', thb: '1000', date: '2026-11-02' }));
+    await K.saveStockEvent(ev({ id: 'u1', kind: 'buy', market: 'US', symbol: 'NASDAQ:AAPL', shares: '1', amount: '50', rate: '34', date: '2026-11-03' }));
+    await K.saveStockEvent(ev({ id: 'u2', kind: 'dividend', market: 'US', symbol: 'NASDAQ:AAPL', net: '1', date: '2026-11-04' }));
+    await K.saveStockEvent(ev({ id: 'x1', kind: 'fx_sell', usd: '1', thb: '34', date: '2026-11-05' }));
+    handler = (b) => ({ ok: true, prices: {}, usdThb: { now: '33', at: 'a' }, daily: {} });
+    await K.refreshPrices(new Date('2026-12-21T05:00:00Z'));
+    expect(calls.find((c) => c.action === 'prices').dates).toEqual(['2026-11-04', '2026-11-05']);
+    // US buy with slip rate and no fx lot: ledger cost uses the slip rate without a daily date
+    expect(K.ledger.value.holdings.find((h) => h.symbol === 'NASDAQ:AAPL')!.costThb).toEqual({ n: 1700n, d: 1n });
+  });
+
+  it('daily rates are cached only for dates 3+ days old; newer price `at` is never replaced by an older one', async () => {
+    await K.saveStockEvent(ev({ id: 'a', kind: 'buy', market: 'US', symbol: 'NASDAQ:AAPL', shares: '1', amount: '50', date: '2026-12-18' }));
+    await K.saveStockEvent(ev({ id: 'b', kind: 'buy', market: 'US', symbol: 'NASDAQ:AAPL', shares: '1', amount: '50', date: '2026-12-20' }));
+    let at = '2026-12-21T05:00:00Z';
+    handler = (b) => ({ ok: true, prices: Object.fromEntries(b.symbols.map((s: string) => [s, { price: at === 'old' ? '1' : '200', at: at === 'old' ? '2026-12-21T04:00:00Z' : at }])),
+      usdThb: { now: '33', at: at === 'old' ? '2026-12-21T04:00:00Z' : at }, daily: Object.fromEntries(b.dates.map((d: string) => [d, '33'])) });
+    const now = new Date('2026-12-21T05:00:00Z');
+    await K.refreshPrices(now);
+    at = 'old';
+    await K.refreshPrices(now);
+    const second = calls.filter((c) => c.action === 'prices')[1];
+    expect(second.dates).toEqual(['2026-12-20']); // 12-18 is 3 days old → cached; 12-20 re-fetched
+    expect(K.prices.value['NASDAQ:AAPL']).toEqual({ price: '200', at: '2026-12-21T05:00:00Z' });
+    expect(K.usdThb.value?.at).toBe('2026-12-21T05:00:00Z');
+  });
+
+  it('refreshPrices is single-flight', async () => {
+    handler = () => ({ ok: true, prices: {}, usdThb: null, daily: {} });
+    await Promise.all([K.refreshPrices(), K.refreshPrices()]);
+    expect(calls.filter((c) => c.action === 'prices')).toHaveLength(1);
+  });
+
+  it('confirmInbox: withdraw direction, kind change soft-deletes the transfer, investment wallet cannot be the bank side', async () => {
+    await withWallets();
+    const item = inbox('k1');
+    await K.confirmInbox(item, ev({ kind: 'withdraw', thb: '20', walletId: 'w-bank' }));
+    expect(S.state.value!.txs.find((x) => x.id === 'st-se-k1')).toMatchObject({ walletId: 'w-dime', toWalletId: 'w-bank', amount: 2000 });
+    await K.confirmInbox(item, ev({ kind: 'buy', market: 'TH', symbol: 'PTT', shares: '1', amount: '34', walletId: 'w-bank' }));
+    expect(S.state.value!.txs.find((x) => x.id === 'st-se-k1')!.deleted).toBe(true);
+    await expect(K.confirmInbox(inbox('k2'), ev({ kind: 'deposit', thb: '20', walletId: 'w-dime' }))).rejects.toThrow(/[ก-๙]/);
+    expect(S.stockEvents.value.some((e) => e.id === 'se-k2')).toBe(false);
+  });
+
+  it("confirmInbox treats '' as missing and refuses a discarded item", async () => {
+    await withWallets();
+    await K.confirmInbox(inbox('k3'), ev({ kind: 'deposit', thb: '', amount: '15', walletId: 'w-bank', orderRef: '', note: '' }));
+    const e = S.stockEvents.value.find((x) => x.id === 'se-k3')!;
+    expect('thb' in e || 'orderRef' in e || 'note' in e).toBe(false);
+    expect(S.state.value!.txs.find((x) => x.id === 'st-se-k3')!.amount).toBe(1500);
+    await expect(K.confirmInbox({ ...inbox('k4'), status: 'discarded' }, ev({ kind: 'buy' }))).rejects.toThrow(/[ก-๙]/);
+    expect(S.stockEvents.value.some((x) => x.id === 'se-k4')).toBe(false);
+  });
+
+  it('uploadSlips: too-big files fail with a Thai message and the error reports which files succeeded', async () => {
+    const big = 'x'.repeat(6 * 1024 * 1024 + 1);
+    const resize = async (f: File) => ({ mime: 'image/jpeg', base64: f.name === 'big.jpg' ? big : f.name });
+    handler = (b) => ({ ok: true, items: b.images.map((im: any) => inbox('id-' + im.base64)) });
+    const files = [new File(['x'], 'a.jpg'), new File(['x'], 'big.jpg'), new File(['x'], 'c.jpg')];
+    const err: any = await K.uploadSlips(files, { resize, sleep: async () => undefined }).catch((e) => e);
+    expect(err).toBeInstanceOf(K.SlipUploadError);
+    expect(err.message).toMatch(/ไฟล์ใหญ่เกินไป/);
+    expect(err.failed).toEqual(['big.jpg']);
+    expect(err.succeeded).toEqual(['a.jpg', 'c.jpg']);
+    expect(err.items.map((x: InboxItem) => x.id)).toEqual(['id-a.jpg', 'id-c.jpg']);
+    // server bad_request for a batch is reported the same way
+    handler = () => ({ ok: false, error: 'bad_request' });
+    const err2: any = await K.uploadSlips([new File(['x'], 'd.jpg')], { resize, sleep: async () => undefined }).catch((e) => e);
+    expect(err2.message).toMatch(/ไฟล์ใหญ่เกินไป/);
+    expect(err2.failed).toEqual(['d.jpg']);
+  });
+});
+
+describe('IndexedDB upgrade blocking', () => {
+  const v1 = () => openDB('fin', 1, {
+    upgrade(d) {
+      for (const t of ['wallets', 'categories', 'txs', 'friends', 'bills', 'pending']) d.createObjectStore(t, { keyPath: 'id' });
+      for (const t of ['settings', 'overrides']) d.createObjectStore(t, { keyPath: 'key' });
+      d.createObjectStore('outbox', { keyPath: 'k' });
+    },
+  });
+
+  async function fresh() {
+    (globalThis as any).indexedDB = new IDBFactory();
+    vi.resetModules();
+    S = await import('./store');
+  }
+
+  it('an old open connection sets dbBlocked; once it closes the open resolves', async () => {
+    await fresh();
+    const old = await v1();
+    const loading = S.loadLocal();
+    await vi.waitFor(() => expect(S.dbBlocked.value).toBe(true));
+    old.close();
+    await loading;
+    expect(S.dbBlocked.value).toBe(false);
+    expect(S.state.value).not.toBeNull();
+  });
+
+  it('a newer tab asking to upgrade makes this connection close and reload', async () => {
+    await fresh();
+    const reload = vi.fn();
+    S.setReloadForTest(reload);
+    await S.loadLocal();
+    const newer = await openDB('fin', 99); // resolves only if our connection closed itself
+    expect(reload).toHaveBeenCalledTimes(1);
+    newer.close();
+  });
+
+  it('a rejected open can be retried', async () => {
+    await fresh();
+    (await openDB('fin', 5)).close(); // higher version on disk → our v2 open fails (VersionError)
+    await expect(S.loadLocal()).rejects.toThrow();
+    await new Promise<void>((res, rej) => { const r = indexedDB.deleteDatabase('fin'); r.onsuccess = () => res(); r.onerror = () => rej(r.error); });
+    await S.loadLocal();
+    expect(S.state.value).not.toBeNull();
+  });
 });

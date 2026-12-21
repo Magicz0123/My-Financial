@@ -1,7 +1,8 @@
 import { computed, signal } from '@preact/signals';
 import type { DateStr, Tx } from '../core/types';
 import type { Dec, InboxItem, StockEvent } from '../stocks/types';
-import { computeLedger } from '../stocks/ledger';
+import { computeLedger, marketOf } from '../stocks/ledger';
+import { bkkDate } from '../core/time';
 import { portfolioSummary } from '../stocks/portfolio';
 import { q, qToDecExact, toSatangForBudget } from '../stocks/num';
 import { t } from '../ui/strings';
@@ -61,20 +62,38 @@ const isDec = (v: unknown): v is Dec => typeof v === 'string' && /^-?\d+(\.\d+)?
 /** สัญลักษณ์ที่ส่งให้ GOOGLEFINANCE: หุ้นไทย (ไม่มีตลาดนำหน้า) → 'SYMBOL:BKK' (สเปก 6) */
 const querySymbol = (market: string, symbol: string) => (market === 'TH' && !symbol.includes(':') ? `${symbol}:BKK` : symbol);
 const hasSlipRate = (e: StockEvent) => { try { return !!e.rate && q(e.rate).n > 0n; } catch { return false; } };
+const USD_KINDS: StockEvent['kind'][] = ['buy', 'sell', 'dividend', 'free_share'];
+/** event นี้ต้องใช้เรทรายวันไหม: เกี่ยวกับดอลลาร์ (หุ้น US หรือแลกเงิน) และไม่มีเรทบนสลิป */
+export const needsDaily = (e: StockEvent): boolean => !e.deleted && !hasSlipRate(e) && /^\d{4}-\d{2}-\d{2}$/.test(e.date)
+  && (e.kind === 'fx_buy' || e.kind === 'fx_sell' || (USD_KINDS.includes(e.kind) && marketOf(e) === 'US'));
+/** เรทรายวันของวันที่เก่ากว่านี้ (≥ 3 วันก่อนวันนี้) ถือว่านิ่งแล้ว เก็บถาวร; วันที่ใหม่กว่าดึงใหม่ทุกครั้ง */
+const settledBefore = (now: Date): DateStr => {
+  const d = new Date(bkkDate(now) + 'T00:00:00Z');
+  d.setUTCDate(d.getUTCDate() - 3);
+  return d.toISOString().slice(0, 10);
+};
+/** รับค่าใหม่เมื่อไม่มีค่าเดิม หรือเวลาของค่าใหม่ไม่เก่ากว่าค่าเดิม */
+const newer = (prev: { at: string } | null | undefined, at: string) => !prev || at >= prev.at;
 
 /**
  * ดึงราคาหุ้นที่ถืออยู่ + USDTHB ปัจจุบัน + เรทรายวันของทุกวันที่มีรายการที่ไม่มีเรทบนสลิป (ที่ยังไม่มีในเครื่อง)
  * ค่าที่ได้เป็น null (#N/A ฯลฯ) → คงราคาดีล่าสุดไว้. ไม่ throw: ข้อผิดพลาดไปที่ pricesError
  */
-export async function refreshPrices(): Promise<void> {
+let pricing: Promise<void> | null = null;
+export function refreshPrices(now: Date = new Date()): Promise<void> {
+  return (pricing ??= doRefreshPrices(now).finally(() => { pricing = null; }));
+}
+
+async function doRefreshPrices(now: Date): Promise<void> {
   const bySym = new Map<string, string>(); // query → key ที่เก็บ
   for (const h of ledger.value.holdings) {
     const qs = querySymbol(h.market, h.symbol);
     if (SYMBOL_RE.test(qs)) bySym.set(qs, h.symbol);
   }
   const have = dailyRates.value;
-  const dates = [...new Set(stockEvents.value.filter((e) => !e.deleted && !hasSlipRate(e) && /^\d{4}-\d{2}-\d{2}$/.test(e.date)).map((e) => e.date))]
-    .filter((d) => have[d] === undefined).sort();
+  const cutoff = settledBefore(now);
+  const dates = [...new Set(stockEvents.value.filter(needsDaily).map((e) => e.date))]
+    .filter((d) => have[d] === undefined || d > cutoff).sort();
   const symbols = [...bySym.keys()];
   const rounds = Math.max(1, Math.ceil(symbols.length / MAX_SYMBOLS), Math.ceil(dates.length / MAX_DATES));
   try {
@@ -86,11 +105,11 @@ export async function refreshPrices(): Promise<void> {
       const nextP = { ...prices.value };
       for (const [qs, p] of Object.entries((res.prices ?? {}) as Record<string, { price: unknown; at: unknown }>)) {
         const key = bySym.get(qs);
-        if (key && p && isDec(p.price) && typeof p.at === 'string') nextP[key] = { price: p.price, at: p.at };
+        if (key && p && isDec(p.price) && typeof p.at === 'string' && newer(nextP[key], p.at)) nextP[key] = { price: p.price, at: p.at };
       }
       prices.value = nextP;
       const u = res.usdThb;
-      if (u && isDec(u.now) && typeof u.at === 'string') usdThb.value = { now: u.now, at: u.at };
+      if (u && isDec(u.now) && typeof u.at === 'string' && newer(usdThb.value, u.at)) usdThb.value = { now: u.now, at: u.at };
       const nextD = { ...dailyRates.value };
       for (const [d, v] of Object.entries((res.daily ?? {}) as Record<string, unknown>)) if (isDec(v)) nextD[d] = v;
       dailyRates.value = nextD;
@@ -116,9 +135,12 @@ const nowIso = () => new Date().toISOString();
  * ปันผลไม่แตะ tx เฟส 1. ตรวจทุกอย่างก่อนเขียน: ถ้าไม่ผ่านจะไม่บันทึกอะไรเลย
  */
 export async function confirmInbox(item: InboxItem, edited: StockEvent): Promise<StockEvent> {
+  if (item.status === 'discarded') throw new Error(t('skInboxDiscarded'));
   const id = `se-${item.id}`;
   const prev = stockEvents.value.find((e) => e.id === id);
-  const event: StockEvent = { ...edited, id, createdAt: prev?.createdAt ?? (edited.createdAt || nowIso()) };
+  // ช่องว่าง '' = ไม่มีค่า (ไม่เก็บลงชีต และไม่ใช้คำนวณ)
+  const cleaned = Object.fromEntries(Object.entries(edited).filter(([, v]) => v !== '' && v !== undefined)) as StockEvent;
+  const event: StockEvent = { ...cleaned, id, createdAt: prev?.createdAt ?? (edited.createdAt || nowIso()) };
   const s = state.value;
   const txId = `st-${id}`;
   const prevTx = s?.txs.find((x) => x.id === txId);
@@ -220,6 +242,15 @@ export async function resizeImage(f: File): Promise<SlipImage> {
 }
 
 const apiError = (e: unknown) => (e instanceof Error ? e.message : 'network');
+const MAX_BASE64 = 6 * 1024 * 1024; // = SLIP_MAX_BASE64 ของ backend
+
+/** อัปโหลดไม่ครบ: items = รายการที่ได้แล้ว, succeeded/failed = ชื่อไฟล์ */
+export class SlipUploadError extends Error {
+  constructor(message: string, readonly items: InboxItem[], readonly succeeded: string[], readonly failed: string[]) {
+    super(message);
+    this.name = 'SlipUploadError';
+  }
+}
 
 /**
  * อัปโหลดหลายรูป: ชุดละ ≤ 4 ต่อ readSlips. 'busy' หรือ partial:true → ส่งรูปที่เหลือซ้ำ (สูงสุด 3 ครั้งต่อชุด, หน่วงเพิ่มขึ้น)
@@ -229,25 +260,40 @@ export async function uploadSlips(files: File[], deps: UploadDeps = {}): Promise
   const resize = deps.resize ?? resizeImage;
   const sleep = deps.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
   const out: InboxItem[] = [];
-  for (let b = 0; b < files.length; b += BATCH) {
-    let remaining = await Promise.all(files.slice(b, b + BATCH).map((f) => resize(f)));
+  const succeeded: string[] = [];
+  const tooBig: string[] = [];
+  /** ไฟล์ที่ยังไม่สำเร็จทั้งหมด (ตามลำดับเดิม) */
+  const notDone = () => { const left = [...succeeded]; return files.map((f) => f.name).filter((n) => { const i = left.indexOf(n); if (i < 0) return true; left.splice(i, 1); return false; }); };
+  const fail = (msg: string) => new SlipUploadError(msg, out, succeeded, notDone());
+  // ย่อก่อน แล้วคัดไฟล์ที่ใหญ่เกิน backend รับออกตั้งแต่ในเครื่อง
+  const ready: { name: string; img: SlipImage }[] = [];
+  for (const f of files) {
+    const img = await resize(f);
+    if (img.base64.length > MAX_BASE64) tooBig.push(f.name); else ready.push({ name: f.name, img });
+  }
+  for (let b = 0; b < ready.length; b += BATCH) {
+    let remaining = ready.slice(b, b + BATCH);
     for (let attempt = 1; remaining.length > 0; attempt++) {
-      if (attempt > ATTEMPTS) throw new Error(t('skSlipsBusy'));
+      const names = remaining.map((r) => r.name);
+      if (attempt > ATTEMPTS) throw fail(t('skSlipsBusy'));
       if (attempt > 1) await sleep(1000 * 2 ** (attempt - 2));
       let res: any;
       try {
-        res = await callApi('readSlips', { images: remaining });
+        res = await callApi('readSlips', { images: remaining.map((r) => r.img) });
       } catch (e) {
         const code = apiError(e);
         if (code === 'busy') continue;
-        if (code === 'ai_not_configured') throw new Error(t('skAiNotConfigured'));
-        throw new Error(`${t('skSlipsFailed')} (${code})`);
+        if (code === 'bad_request') { tooBig.push(...names); remaining = []; break; } // หลังย่อแล้ว สาเหตุที่เหลือคือขนาด
+        if (code === 'ai_not_configured') throw fail(t('skAiNotConfigured'));
+        throw fail(`${t('skSlipsFailed')} (${code})`);
       }
       const items: InboxItem[] = Array.isArray(res.items) ? res.items : [];
       if (items.length) await putFromServer('stock_inbox', items);
       out.push(...items);
+      succeeded.push(...names.slice(0, items.length));
       remaining = res.partial ? remaining.slice(items.length) : [];
     }
   }
+  if (tooBig.length) throw new SlipUploadError(t('skFileTooBig', tooBig.join(', ')), out, succeeded, tooBig);
   return out;
 }
