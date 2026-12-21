@@ -98,6 +98,10 @@ describe('portfolioSummary', () => {
     expect(p.us.incomplete).toBe(true);
     expect(p.rows[0].gainThb).toBeUndefined();
     expect(p.rows[0].incomplete).toBe(true);
+    expect(p.incompleteCost).toEqual(['NASDAQ:AAPL']);
+    expect(p.us.valueThb).toEqual(q(0)); expect(p.us.costThb).toEqual(q(0)); expect(p.us.gainThb).toEqual(q(0));
+    expect(p.total.gainThb).toEqual(q(0)); expect(p.total.fromFxThb).toEqual(q(0)); expect(p.total.fromPriceThb).toEqual(q(0));
+    expect(p.total.pct).toBeUndefined();
     expect(p.total.incomplete).toBe(true);
   });
 
@@ -118,5 +122,33 @@ describe('portfolioSummary', () => {
     const p = portfolioSummary(l, {}, '35');
     expect(p.total.incomplete).toBe(true);
     expect(p.total.dividendsNetThb).toEqual(q(0));
+  });
+
+  it('excludedCostThb sums known cost of stale and incomplete-cost holdings', () => {
+    const l = computeLedger([
+      ev({ kind: 'buy', market: 'TH', symbol: 'PTT', shares: '100', price: '30' }),
+      ev({ kind: 'buy', market: 'TH', symbol: 'AOT', shares: '10', price: '60' }),
+      ev({ kind: 'buy', ...AAPL, shares: '1', price: '100' }),
+    ], noRate);
+    const p = portfolioSummary(l, { AOT: { price: '70', at }, 'NASDAQ:AAPL': { price: '100', at } }, '35');
+    expect(p.stale).toEqual(['PTT']);
+    expect(p.incompleteCost).toEqual(['NASDAQ:AAPL']);
+    expect(p.total.excludedCostThb).toEqual(q(3000)); // PTT 3000 + AAPL known cost 0
+    expect(p.total.valueThb).toEqual(q(700));
+    expect(p.total.gainThb).toEqual(q(100));
+  });
+
+  it('unparsable price or rate counts as missing and never throws', () => {
+    const l = computeLedger([
+      fxBuy('1000', '32000', '32'),
+      ev({ kind: 'buy', ...AAPL, shares: '5', price: '100' }),
+      ev({ kind: 'buy', market: 'TH', symbol: 'PTT', shares: '100', price: '30' }),
+    ], noRate);
+    let p!: ReturnType<typeof portfolioSummary>;
+    expect(() => { p = portfolioSummary(l, { PTT: { price: '#N/A', at }, 'NASDAQ:AAPL': { price: '', at } }, 'abc'); }).not.toThrow();
+    expect(p.stale.sort()).toEqual(['NASDAQ:AAPL', 'PTT']);
+    expect(p.usdCash.incomplete).toBe(true);
+    expect(p.total.incomplete).toBe(true);
+    expect(() => portfolioSummary(l, {}, '')).not.toThrow();
   });
 });

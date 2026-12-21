@@ -16,14 +16,16 @@ export interface Total extends Part {
   /** Realized FX gains (non-null ones). */
   fxRealizedThb: Q;
   dividendsNetThb: Q;
+  /** Sum of the known THB cost of holdings excluded from value/cost/gain (unpriced, no US rate, or incomplete cost). */
+  excludedCostThb: Q;
 }
 export interface PortfolioRow {
   symbol: string; market: Market; shares: Q; avgCostNative: Q;
   lastPrice?: Dec; priceAt?: string; valueThb?: Q; gainThb?: Q; pct?: Q; incomplete?: boolean;
 }
-export interface Portfolio { total: Total; th: Part; us: Part; usdCash: Part; rows: PortfolioRow[]; stale: string[] }
+export interface Portfolio { total: Total; th: Part; us: Part; usdCash: Part; rows: PortfolioRow[]; stale: string[]; incompleteCost: string[] }
 
-/** gain ÷ cost; undefined when cost is zero (e.g. only free shares). */
+/** pct = gain ÷ remaining THB cost (cost of what is still held, not of sold shares);  undefined when cost is zero (e.g. only free shares). */
 const pctOf = (gain: Q, cost: Q): Q | undefined => (isZero(cost) ? undefined : div(gain, cost));
 const mkPart = (value: Q, cost: Q, incomplete: boolean): Part => {
   const gainThb = sub(value, cost);
@@ -40,27 +42,34 @@ export function portfolioSummary(
   prices: Record<string, { price: Dec; at: string } | undefined>,
   usdThbNow: Dec | null,
 ): Portfolio {
-  const rate = usdThbNow === null || usdThbNow === '' ? null : q(usdThbNow);
+  const tryQ = (d: Dec | null | undefined): Q | null => { if (d === null || d === undefined) return null; try { return q(d); } catch { return null; } };
+  const rate = tryQ(usdThbNow);
   const th = { v: ZERO, c: ZERO, inc: false };
   const us = { v: ZERO, c: ZERO, inc: false };
   let fromPrice = ZERO, fromFx = ZERO;
   const rows: PortfolioRow[] = [];
   const stale: string[] = [];
+  const incompleteCost: string[] = [];
+  let excluded = ZERO;
 
   for (const h of ledger.holdings) {
     const row: PortfolioRow = { symbol: h.symbol, market: h.market, shares: h.shares, avgCostNative: div(h.costNative, h.shares) };
     rows.push(row);
     const acc = h.market === 'US' ? us : th;
     const p = prices[h.symbol];
-    if (!p) { stale.push(h.symbol); acc.inc = true; continue; }
+    const price = p ? tryQ(p.price) : null;
+    if (!p || price === null) { stale.push(h.symbol); acc.inc = true; excluded = add(excluded, h.costThb); continue; }
     row.lastPrice = p.price; row.priceAt = p.at;
-    if (h.market === 'US' && rate === null) { acc.inc = true; continue; }
-    const native = mul(h.shares, q(p.price));
+    if (h.market === 'US' && rate === null) { acc.inc = true; excluded = add(excluded, h.costThb); continue; }
+    const native = mul(h.shares, price);
     const valueThb = h.market === 'US' ? mul(native, rate!) : native;
-    const gain = sub(valueThb, h.costThb);
     row.valueThb = valueThb;
-    if (h.costThbIncomplete) { acc.inc = true; row.incomplete = true; }
-    else { row.gainThb = gain; row.pct = pctOf(gain, h.costThb); }
+    if (h.costThbIncomplete) {
+      // Partial cost against full value would fake a gain: exclude like an unpriced row.
+      acc.inc = true; row.incomplete = true; incompleteCost.push(h.symbol); excluded = add(excluded, h.costThb); continue;
+    }
+    const gain = sub(valueThb, h.costThb);
+    row.gainThb = gain; row.pct = pctOf(gain, h.costThb);
     acc.v = add(acc.v, valueThb); acc.c = add(acc.c, h.costThb);
     if (h.market === 'US') {
       const fx = sub(mul(h.costNative, rate!), h.costThb); // same USD cost, now vs in baht at cost
@@ -88,7 +97,7 @@ export function portfolioSummary(
   const gainThb = add(add(add(sub(value, cost), realized), divs), fxRealized);
   const total: Total = {
     valueThb: value, costThb: cost, gainThb, pct: pctOf(gainThb, cost), incomplete,
-    fromPriceThb: fromPrice, fromFxThb: fromFx, realizedThb: realized, fxRealizedThb: fxRealized, dividendsNetThb: divs,
+    fromPriceThb: fromPrice, fromFxThb: fromFx, realizedThb: realized, fxRealizedThb: fxRealized, dividendsNetThb: divs, excludedCostThb: excluded,
   };
-  return { total, th: mkPart(th.v, th.c, th.inc), us: mkPart(us.v, us.c, us.inc), usdCash: mkPart(cash.v, cash.c, cash.inc), rows, stale };
+  return { total, th: mkPart(th.v, th.c, th.inc), us: mkPart(us.v, us.c, us.inc), usdCash: mkPart(cash.v, cash.c, cash.inc), rows, stale, incompleteCost };
 }
