@@ -1,7 +1,7 @@
 import { signal } from '@preact/signals';
-import { useState } from 'preact/hooks';
+import { useRef, useState } from 'preact/hooks';
 import { formatBaht, parseBaht } from '../core/money';
-import { bkkDate } from '../core/time';
+import { bkkDate, isDateStr } from '../core/time';
 import type { Wallet, WalletRole, WalletType } from '../core/types';
 import { callApi } from '../data/api';
 import { discardLocal, newId, save, saveSetting, sync } from '../data/store';
@@ -27,33 +27,44 @@ export function Setup() {
   const [rows, setRows] = useState<Row[]>(defaultRows);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
-  const today = bkkDate(new Date());
+  const busyRef = useRef(false);
+  const [startDate, setStartDate] = useState(() => bkkDate(new Date())); // ค่าเริ่ม = วันนี้ (เวลาไทย)
 
   const patch = (key: string, p: Partial<Row>) => setRows((rs) => rs.map((r) => (r.key === key ? { ...r, ...p } : r)));
 
-  async function submit(e: Event) {
-    e.preventDefault();
-    const fail = (m: string) => setError(m);
-    if (!/^https:\/\/\S+$/.test(apiUrl.trim())) return fail(t('errUrl'));
-    if (!token.trim()) return fail(t('errToken'));
+  /** ตรวจข้อมูลงบ/กระเป๋า — ใช้เฉพาะกรณีเซิร์ฟเวอร์ยังว่าง (เครื่องแรก) */
+  function validateNew(): { error: string } | { weekly: number; sal: number; start: string; wallets: Wallet[]; savingsId: string; extraId: string } {
     const weekly = parseBaht(ceiling);
-    if (weekly === null) return fail(t('errCeiling'));
+    if (weekly === null) return { error: t('errCeiling') };
     const sal = parseBaht(salary, { allowZero: true });
-    if (sal === null) return fail(t('errSalary'));
-    if (rows.some((r) => !r.name.trim())) return fail(t('errWalletName'));
+    if (sal === null) return { error: t('errSalary') };
+    const start = startDate.trim();
+    if (!isDateStr(start)) return { error: t('errStartDate') };
+    if (rows.some((r) => !r.name.trim())) return { error: t('errWalletName') };
     const wallets: Wallet[] = [];
     for (const r of rows) {
       const opening = r.opening.trim() === '' ? 0 : parseBaht(r.opening, { allowZero: true });
-      if (opening === null) return fail(t('errOpening'));
+      if (opening === null) return { error: t('errOpening') };
       // setup() ของ Apps Script วางกระเป๋าเงินออม/รายได้เสริมไว้แล้ว (w-savings / w-extra): ใช้ id เดิมเพื่อเขียนทับ ไม่ให้ซ้ำ
       const id = r.role === 'savings' ? 'w-savings' : r.role === 'extra' ? 'w-extra' : r.key;
       wallets.push({ id, name: r.name.trim(), type: r.type, role: r.role, openingBalance: opening }); // id คงที่ตลอดอายุหน้านี้ ลองซ้ำได้ไม่ซ้ำซ้อน
     }
-    if (!wallets.some((w) => w.role === 'normal')) return fail(t('errNoNormal'));
+    if (!wallets.some((w) => w.role === 'normal')) return { error: t('errNoNormal') };
     const sav = wallets.filter((w) => w.role === 'savings');
     const ext = wallets.filter((w) => w.role === 'extra');
-    if (sav.length !== 1 || ext.length !== 1) return fail(t('errRoles'));
+    if (sav.length !== 1 || ext.length !== 1) return { error: t('errRoles') };
+    return { weekly, sal, start, wallets, savingsId: sav[0].id, extraId: ext[0].id };
+  }
 
+  async function submit(e: Event) {
+    e.preventDefault();
+    if (busyRef.current) return;
+    const fail = (m: string) => setError(m);
+    // ก่อน pull ตรวจเฉพาะการเชื่อมต่อ: เครื่องที่สองรับข้อมูลจากเซิร์ฟเวอร์ ไม่ต้องกรอกงบ
+    if (!/^https:\/\/\S+$/.test(apiUrl.trim())) return fail(t('errUrl'));
+    if (!token.trim()) return fail(t('errToken'));
+
+    busyRef.current = true;
     setBusy(true); setError('');
     const prevUrl = localStorage.getItem('fin.apiUrl'), prevToken = localStorage.getItem('fin.token');
     const restore = () => {
@@ -77,14 +88,16 @@ export function Setup() {
         return;
       }
       restore();
+      const v = validateNew(); // เซิร์ฟเวอร์ยังว่าง: ตรวจงบและกระเป๋าตอนนี้
+      if ('error' in v) { setError(v.error); return; }
       await discardLocal(); // ทิ้งเศษจากความพยายามก่อนหน้า
       // บันทึกข้อมูลก่อน แล้วค่อยตั้ง config เป็นขั้นสุดท้าย
-      await saveSetting('weeklyCeiling', weekly);
-      await saveSetting('expectedSalary', sal);
-      await saveSetting('startDate', today);
-      await saveSetting('savingsWalletId', sav[0].id);
-      await saveSetting('extraWalletId', ext[0].id);
-      for (const w of wallets) await save('wallets', w);
+      await saveSetting('weeklyCeiling', v.weekly);
+      await saveSetting('expectedSalary', v.sal);
+      await saveSetting('startDate', v.start);
+      await saveSetting('savingsWalletId', v.savingsId);
+      await saveSetting('extraWalletId', v.extraId);
+      for (const w of v.wallets) await save('wallets', w);
       localStorage.setItem('fin.apiUrl', apiUrl.trim());
       localStorage.setItem('fin.token', token.trim());
       configVersion.value += 1;
@@ -94,6 +107,7 @@ export function Setup() {
       await discardLocal().catch(() => {});
       setError(t('errSave'));
     } finally {
+      busyRef.current = false;
       setBusy(false);
     }
   }
@@ -121,7 +135,10 @@ export function Setup() {
           <label class="field">{t('expectedSalary')}
             <input inputMode="decimal" value={salary} onInput={(e) => setSalary((e.target as HTMLInputElement).value)} />
           </label>
-          <p class="muted small">{t('startDate', today)}</p>
+          <label class="field">{t('startDateLabel')}
+            <input type="date" value={startDate} onInput={(e) => setStartDate((e.target as HTMLInputElement).value)} />
+          </label>
+          <p class="muted small">{t('startDateHint')}</p>
         </fieldset>
 
         <fieldset>
