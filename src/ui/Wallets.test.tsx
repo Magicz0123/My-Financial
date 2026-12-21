@@ -39,7 +39,7 @@ beforeEach(async () => {
   vi.useFakeTimers({ toFake: ['Date'] });
   vi.setSystemTime(NOW);
   state.value = baseState();
-  saveTx.mockClear();
+  saveTx.mockClear(); (store.save as unknown as ReturnType<typeof vi.fn>).mockClear();
 });
 afterEach(() => { cleanup(); vi.useRealTimers(); });
 
@@ -197,7 +197,7 @@ describe('Wallets', () => {
       state.value = multi();
       const { getAllByText, getByLabelText, getByText, findByText } = render(<Wallets />);
       const row = getByText('ออม').closest('.wallet-row') as HTMLElement;
-      fireEvent.click(Array.from(row.querySelectorAll('button')).find((b) => b.textContent === 'แก้ไข')!);
+      fireEvent.click(Array.from(row.querySelectorAll('button')).find((b) => b.textContent === 'แก้ไข')! as HTMLElement);
       fireEvent.change(getByLabelText('หน้าที่'), { target: { value: 'normal' } });
       fireEvent.click(getByText('บันทึกกระเป๋า'));
       await findByText('เลือกปลายทางหลักอันอื่นก่อนนะ');
@@ -209,7 +209,7 @@ describe('Wallets', () => {
       state.value = multi();
       const { getByLabelText, getByText } = render(<Wallets />);
       const row = getByText('ออม2').closest('.wallet-row') as HTMLElement;
-      fireEvent.click(Array.from(row.querySelectorAll('button')).find((b) => b.textContent === 'แก้ไข')!);
+      fireEvent.click(Array.from(row.querySelectorAll('button')).find((b) => b.textContent === 'แก้ไข')! as HTMLElement);
       fireEvent.change(getByLabelText('หน้าที่'), { target: { value: 'normal' } });
       fireEvent.click(getByText('บันทึกกระเป๋า'));
       await waitFor(() => expect(state.value!.wallets.find((w) => w.id === 'w-s2')!.role).toBe('normal'));
@@ -226,6 +226,90 @@ describe('Wallets', () => {
       state.value = multi();
       const { getByText } = render(<Wallets />);
       expect(getByText(/ใช้ได้รวม/).textContent).toContain('฿1,500');
+    });
+  });
+
+  describe('archive / restore / delete', () => {
+    const saved = () => (store.save as unknown as ReturnType<typeof vi.fn>);
+    const lastSaved = () => saved().mock.calls[saved().mock.calls.length - 1];
+    const row = (container: Element, name: string) => Array.from(container.querySelectorAll('.wallet-row')).find((r) => r.textContent?.includes(name)) as HTMLElement;
+    const withTx = () => baseState({ txs: [{ id: 't1', date: '2026-12-10', kind: 'expense', amount: 10000, walletId: 'w2', createdAt: '2026-12-10T00:00:00Z' }] });
+
+    it('referenced wallet offers archive (not delete); archived leaves list but history/balance stay', async () => {
+      state.value = withTx();
+      const { container, getByText, queryByText } = render(<Wallets />);
+      const r = row(container, 'กสิกร');
+      expect(r.textContent).not.toContain('ลบกระเป๋า');
+      fireEvent.click(Array.from(r.querySelectorAll('button')).find((b) => b.textContent === 'เก็บกระเป๋า')! as HTMLElement);
+      expect(getByText('กระเป๋านี้ยังมีเงิน ฿900 ควรย้ายเงินไปกระเป๋าอื่นก่อนนะ')).toBeTruthy();
+      fireEvent.click(getByText('ยืนยันเก็บกระเป๋า'));
+      expect(saved()).not.toHaveBeenCalled(); // ต้องแตะซ้ำ
+      fireEvent.click(getByText('แตะอีกครั้งเพื่อยืนยัน'));
+      await waitFor(() => expect(saved()).toHaveBeenCalledTimes(1));
+      expect(lastSaved()[0]).toBe('wallets');
+      expect(lastSaved()[1]).toMatchObject({ id: 'w2', archived: true });
+      await waitFor(() => expect(state.value!.wallets.find((w) => w.id === 'w2')!.archived).toBe(true));
+      expect(state.value!.txs).toHaveLength(1);
+      expect(walletBalance(state.value!, 'w2')).toBe(90000);
+      expect(queryByText('ใช้ได้รวม ฿500')).toBeTruthy(); // เหลือ w1 อย่างเดียว
+      expect(getByText('กระเป๋าที่เก็บไว้')).toBeTruthy();
+    });
+
+    it('zero-balance archive needs just one confirm', async () => {
+      state.value = baseState({ wallets: baseState().wallets.map((w) => (w.id === 'w2' ? { ...w, openingBalance: 0 } : w)), txs: [{ id: 't1', date: '2026-12-10', kind: 'expense', amount: 0, walletId: 'w2', createdAt: 'x' }] });
+      const { container, getByText } = render(<Wallets />);
+      fireEvent.click(Array.from(row(container, 'กสิกร').querySelectorAll('button')).find((b) => b.textContent === 'เก็บกระเป๋า')! as HTMLElement);
+      fireEvent.click(getByText('ยืนยันเก็บกระเป๋า'));
+      await waitFor(() => expect(saved()).toHaveBeenCalledTimes(1));
+      expect(lastSaved()[1]).toMatchObject({ id: 'w2', archived: true });
+    });
+
+    it('archived wallets are listed with restore, which brings them back', async () => {
+      state.value = baseState({ txs: [{ id: 't1', date: '2026-12-10', kind: 'expense', amount: 1, walletId: 'w-old', createdAt: 'x' }] });
+      const { getByText, container } = render(<Wallets />);
+      expect(getByText('กระเป๋าที่เก็บไว้')).toBeTruthy();
+      fireEvent.click(getByText('นำกลับมาใช้'));
+      await waitFor(() => expect(saved()).toHaveBeenCalledTimes(1));
+      expect(lastSaved()[1]).toMatchObject({ id: 'w-old', archived: false });
+      await waitFor(() => expect(container.querySelectorAll('.wallet-row').length).toBe(5));
+    });
+
+    it('unreferenced wallet offers delete with a confirm step, hidden everywhere afterwards', async () => {
+      state.value = baseState({ wallets: baseState().wallets.map((w) => (w.id === 'w2' ? { ...w, openingBalance: 0 } : w)) });
+      const { container, getByText, queryByText } = render(<Wallets />);
+      const r = row(container, 'กสิกร');
+      expect(r.textContent).not.toContain('เก็บกระเป๋า');
+      fireEvent.click(Array.from(r.querySelectorAll('button')).find((b) => b.textContent === 'ลบกระเป๋า')! as HTMLElement);
+      expect(saved()).not.toHaveBeenCalled();
+      fireEvent.click(getByText('ยืนยันลบกระเป๋า'));
+      await waitFor(() => expect(saved()).toHaveBeenCalledTimes(1));
+      expect(lastSaved()[1]).toMatchObject({ id: 'w2', archived: true });
+      await waitFor(() => expect(queryByText('กสิกร')).toBeNull());
+      expect(queryByText('กระเป๋าที่เก็บไว้')).toBeNull(); // ลบแล้วไม่โผล่ในที่เก็บไว้
+    });
+
+    it('main savings/extra wallet cannot be archived or deleted', () => {
+      const { container, getByText } = render(<Wallets />);
+      fireEvent.click(Array.from(row(container, 'ออม').querySelectorAll('button')).find((b) => b.textContent === 'ลบกระเป๋า')! as HTMLElement);
+      expect(getByText('เลือกปลายทางหลักอันอื่นก่อนนะ')).toBeTruthy();
+      expect(container.textContent).not.toContain('ยืนยันลบกระเป๋า');
+      expect(saved()).not.toHaveBeenCalled();
+    });
+
+    it('the last normal wallet cannot be removed', () => {
+      state.value = baseState({ wallets: baseState().wallets.filter((w) => w.id !== 'w2') });
+      const { container, getByText } = render(<Wallets />);
+      fireEvent.click(Array.from(row(container, 'เงินสด').querySelectorAll('button')).find((b) => b.textContent === 'ลบกระเป๋า')! as HTMLElement);
+      expect(getByText('ต้องเหลือกระเป๋าใช้จ่ายทั่วไปอย่างน้อย 1 ใบนะ')).toBeTruthy();
+      expect(container.textContent).not.toContain('ยืนยันลบกระเป๋า');
+    });
+
+    it('wallet used by an open pending transfer or bill is archive-only', () => {
+      state.value = baseState({ bills: [{ id: 'b', month: '2026-12', name: 'ไฟ', estimate: 1, dueDay: 1, walletId: 'w2' }] });
+      const { container } = render(<Wallets />);
+      const r = row(container, 'กสิกร');
+      expect(r.textContent).toContain('เก็บกระเป๋า');
+      expect(r.textContent).not.toContain('ลบกระเป๋า');
     });
   });
 });
