@@ -117,3 +117,12 @@ select.chip, input.chip { padding-right: 10px; }
 .theme-opt input { width: 20px; height: 20px; margin: 0; accent-color: var(--accent); flex: none; }
 .theme-sw { display: inline-flex; width: 44px; height: 28px; border-radius: 8px; border: 1px solid var(--line); overflow: hidden; flex: none; }
 .theme-sw i { flex: 1; }
+
+/* รอตรวจหุ้น */
+.si-note { margin: 0 0 12px; padding: 10px 14px; background: var(--surface); border-left: 4px solid var(--warn); border-radius: var(--r-row); color: var(--ink); }
+.si-upload input { min-height: var(--tap); padding: 8px 12px; background: var(--surface); border: 1px dashed var(--line); border-radius: var(--r-ctl); color: var(--ink); font: inherit; }
+.si-item { display: grid; gap: 10px; padding: 14px; background: var(--surface); border-radius: var(--r-row); }
+.si-item .field input, .si-item .field select { background: var(--bg, var(--surface)); }
+.si-badges { display: flex; flex-wrap: wrap; gap: 6px; }
+.badge { display: inline-block; padding: 4px 10px; font-size: 14px; color: var(--ink); border: 1px solid var(--line); border-radius: 999px; }
+.badge-warn { border-color: var(--warn); color: var(--warn); font-weight: 600; }

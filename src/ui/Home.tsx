@@ -5,7 +5,7 @@ import { bkkDate, firstMonthKey } from '../core/time';
 import type { AppState, Tx } from '../core/types';
 import { weekStatus } from '../core/week';
 import { getConfig } from '../data/api';
-import { online, outboxCount, state, syncError } from '../data/store';
+import { online, outboxCount, state, stockInbox, syncError } from '../data/store';
 import { navigate } from './router';
 import { configVersion, Setup } from './Setup';
 import { strings, t } from './strings';
@@ -56,6 +56,7 @@ export function Home() {
   const owedToMe = bal.reduce((a, b) => a + Math.max(b.net, 0), 0);
   const iOwe = bal.reduce((a, b) => a + Math.max(-b.net, 0), 0);
   const pending = s.pending.filter((p) => p.status === 'pending').length;
+  const stockReview = stockInbox.value.filter((x) => x.status === 'review').length;
   const todays = s.txs.filter((x) => x.date === today && !x.deleted);
   const over = w.shown < 0;
   const firstMonth = Number(firstMonthKey(s.settings.startDate).slice(5, 7));
@@ -100,6 +101,9 @@ export function Home() {
         )}
         {pending > 0 && (
           <a class="card" href="#/pending"><span aria-hidden="true">📥</span><span>{t('pendingCard', pending)}</span></a>
+        )}
+        {stockReview > 0 && (
+          <a class="card" href="#/stocks/inbox"><span aria-hidden="true">📈</span><span>{t('siCard', stockReview)}</span></a>
         )}
       </section>
 
