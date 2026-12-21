@@ -50,6 +50,8 @@ function quant(a: Q): Q {
   const r = (abs * SCALE * 2n + a.d) / (2n * a.d);
   return div(q(neg ? -r : r), SCALE_Q);
 }
+const NUM_FIELDS = ['shares', 'price', 'amount', 'thb', 'usd', 'rate', 'commission', 'vat', 'otherFee',
+  'gross', 'whtRate', 'wht', 'net', 'companyTaxRate', 'ratioFrom', 'ratioTo'] as const satisfies readonly (keyof StockEvent)[];
 const minQ = (a: Q, b: Q) => (cmp(a, b) <= 0 ? a : b);
 const absQ = (a: Q): Q => (a.n < 0n ? { n: -a.n, d: a.d } : a);
 const pos = (a: Q | null): Q | null => (a && a.n > 0n ? a : null);
@@ -166,6 +168,8 @@ export function computeLedger(events: StockEvent[], dailyRate: (date: DateStr) =
   };
 
   for (const e of evs) {
+    // No field of a stock event can be negative: reject the whole event.
+    if (NUM_FIELDS.some(f => { const r = tryQ(e[f]); return r !== null && r !== 'bad' && r.n < 0n; })) { warn(e.id, 'bad_value'); continue; }
     switch (e.kind) {
       case 'deposit': case 'withdraw': break;
 
@@ -219,7 +223,7 @@ export function computeLedger(events: StockEvent[], dailyRate: (date: DateStr) =
           const d = draw(e, usdDrawn);
           costThb = d.thb; incomplete = d.unknown;
           if (fee.same) {
-            if (!isZero(fee.total) && !d.unknown) feeThb = quant(div(mul(d.thb, fee.total), usdDrawn));
+            if (!isZero(fee.total) && !d.unknown && !isZero(usdDrawn)) feeThb = quant(div(mul(d.thb, fee.total), usdDrawn));
           } else if (!isZero(fee.total)) { costThb = add(costThb, fee.total); feeThb = fee.total; }
         } else if (fee.same) { costThb = costNative; feeThb = fee.total; }
         else if (isZero(fee.total)) costThb = base;

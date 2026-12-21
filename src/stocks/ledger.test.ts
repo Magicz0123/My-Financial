@@ -276,6 +276,36 @@ describe('computeLedger', () => {
     expect(l.holdings[0].shares).toEqual(q('0.5'));
   });
 
+  it('negative values are rejected as bad_value and the event skipped', () => {
+    const l = computeLedger([
+      fxBuy('100', '3200', '32'),
+      ev({ id: 'N1', kind: 'buy', ...AAPL, shares: '1', price: '-1', commission: '1' }),
+      ev({ id: 'N2', kind: 'buy', ...AAPL, shares: '1', amount: '-2', vat: '2' }),
+    ], noRate);
+    expect(l.warnings).toEqual([{ eventId: 'N1', code: 'bad_value' }, { eventId: 'N2', code: 'bad_value' }]);
+    expect(l.holdings).toEqual([]);
+    expect(l.usdLots).toHaveLength(1);
+    expect(l.usdLots[0]).toMatchObject({ usdLeft: q('100'), thbCostLeft: q('3200') });
+  });
+
+  it('never throws on random garbage (2,000 events)', () => {
+    let seed = 12345;
+    const rnd = () => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed / 2147483648; };
+    const pick = <T,>(xs: T[]): T => xs[Math.floor(rnd() * xs.length)];
+    const vals = ['0', 'abc', '', '-1', '-0.5', '1', '2.5', '0.0000001', '100', '-100', undefined, '1e3', '.', '33'];
+    const kinds: StockEvent['kind'][] = ['fx_buy', 'fx_sell', 'deposit', 'withdraw', 'buy', 'sell', 'dividend', 'split', 'free_share'];
+    const fields = ['shares', 'price', 'amount', 'thb', 'usd', 'rate', 'commission', 'vat', 'otherFee', 'gross', 'whtRate', 'wht', 'net', 'ratioFrom', 'ratioTo'] as const;
+    const evs: StockEvent[] = [];
+    for (let i = 0; i < 2000; i++) {
+      const e: StockEvent = { id: 'r' + i, date: '2026-12-' + String(1 + Math.floor(rnd() * 28)).padStart(2, '0'), createdAt: String(i), kind: pick(kinds),
+        market: pick(['US', 'TH', undefined] as const), symbol: pick(['NASDAQ:AAPL', 'PTT', undefined]),
+        feeCurrency: pick(['USD', 'THB', undefined] as const), rateSource: pick(['slip', 'daily', undefined] as const) };
+      for (const f of fields) { const v = pick(vals); if (v !== undefined) (e as unknown as Record<string, string>)[f] = v; }
+      evs.push(e);
+    }
+    expect(() => computeLedger(evs, () => pick(['0', 'abc', '33', null, '-1']))).not.toThrow();
+  });
+
   it('net-only dividend without whtRate uses the default rate and is estimated', () => {
     const l = computeLedger([
       ev({ kind: 'dividend', ...AAPL, net: '8.5', rate: '34', rateSource: 'slip' }),
