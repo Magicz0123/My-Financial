@@ -63,18 +63,23 @@ type Fetch = (url: string, opts: any) => { code: number; body: string } | Error;
 function load(opts: { props?: Record<string, string>; resolver?: Resolver; fetch?: Fetch; noStockTabs?: boolean } = {}) {
   const sheets: Record<string, ReturnType<typeof makeSheet>> = {};
   const props: Record<string, string> = { TOKEN: T, ...(opts.props ?? {}) };
-  const state = { resolver: opts.resolver ?? (() => ''), fetch: opts.fetch ?? (() => ({ code: 500, body: '' })) };
+  const state = { resolver: opts.resolver ?? (() => ''), fetch: opts.fetch ?? (() => ({ code: 500, body: '' })), lockOk: true, race: false, insertFails: false };
+  const sleeps: number[] = [];
   const fetchCalls: { url: string; opts: any }[] = [];
   const ss = {
     getSheetByName: (n: string) => sheets[n] ?? null,
-    insertSheet: (n: string) => (sheets[n] = makeSheet(n, () => state.resolver)),
+    insertSheet: (n: string) => {
+      if (state.race) { sheets[n] = makeSheet(n, () => state.resolver); throw new Error('already exists'); }
+      if (state.insertFails) throw new Error('boom');
+      return (sheets[n] = makeSheet(n, () => state.resolver));
+    },
   };
   let uuid = 0;
   const sandbox: Record<string, unknown> = {
     SpreadsheetApp: { getActiveSpreadsheet: () => ss, flush: () => {} },
     PropertiesService: { getScriptProperties: () => ({ getProperty: (k: string) => props[k] ?? null, setProperty: (k: string, v: string) => void (props[k] = v) }) },
     ContentService: { MimeType: { JSON: 'JSON' }, createTextOutput: (s: string) => ({ setMimeType() { return this; }, getContent: () => s }) },
-    LockService: { getScriptLock: () => ({ tryLock: () => true, releaseLock() {} }) },
+    LockService: { getScriptLock: () => ({ tryLock: () => state.lockOk, releaseLock() {} }) },
     UrlFetchApp: {
       fetch(url: string, o: any) {
         fetchCalls.push({ url, opts: o });
@@ -90,7 +95,12 @@ function load(opts: { props?: Record<string, string>; resolver?: Resolver; fetch
         const t = new Date(d.getTime() + 7 * 3600 * 1000).toISOString();
         return fmt === 'yyyy-MM' ? t.slice(0, 7) : t.slice(0, 10);
       },
-      base64Decode: (s: string) => Array.from(Buffer.from(s, 'base64')).map((b) => (b > 127 ? b - 256 : b)),
+      sleep: (ms: number) => void sleeps.push(ms),
+      base64Decode: (s: string) => {
+        if (!/^[A-Za-z0-9+/=\s]*$/.test(s)) throw new Error('bad base64');
+        return base64Decode(s);
+      },
+      base64Decode0: (s: string) => Array.from(Buffer.from(s, 'base64')).map((b) => (b > 127 ? b - 256 : b)),
       computeDigest: (_a: string, bytes: number[]) =>
         Array.from(createHash('sha256').update(Buffer.from(bytes.map((b) => b & 255))).digest()).map((b) => (b > 127 ? b - 256 : b)),
     },
@@ -100,9 +110,10 @@ function load(opts: { props?: Record<string, string>; resolver?: Resolver; fetch
   for (const f of FILES) vm.runInContext(readFileSync(resolve(process.cwd(), 'apps-script', f), 'utf8'), ctx, { filename: f });
   const run = (code: string) => vm.runInContext(code, ctx);
   const call = (body: unknown) => JSON.parse((ctx as any).doPost({ postData: { contents: JSON.stringify(body) } }).getContent());
-  return { sheets, props, state, fetchCalls, run, call };
+  return { sheets, props, state, fetchCalls, sleeps, run, call };
 }
 
+const base64Decode = (s: string) => Array.from(Buffer.from(s, 'base64')).map((b) => (b > 127 ? b - 256 : b));
 const b64 = (s: string) => Buffer.from(s).toString('base64');
 const sha = (s: string) => createHash('sha256').update(s).digest('hex');
 const img = (s: string) => ({ name: `${s}.jpg`, mime: 'image/jpeg', base64: b64(s) });
@@ -244,12 +255,15 @@ describe('readSlips action', () => {
   it('validates image count and mime', () => {
     const b = withAi();
     b.run('setup()');
-    const eleven = Array.from({ length: 11 }, (_, i) => img(`i${i}`));
+    const eleven = Array.from({ length: 5 }, (_, i) => img(`i${i}`));
     expect(b.call({ token: T, action: 'readSlips', images: eleven })).toEqual({ ok: false, error: 'bad_request' });
     expect(b.call({ token: T, action: 'readSlips', images: [] })).toEqual({ ok: false, error: 'bad_request' });
     expect(b.call({ token: T, action: 'readSlips', images: [{ name: 'x', mime: 'text/html', base64: b64('x') }] })).toEqual({ ok: false, error: 'bad_request' });
+    expect(b.call({ token: T, action: 'readSlips', images: [{ name: 'x', mime: 'image/svg+xml', base64: b64('x') }] })).toEqual({ ok: false, error: 'bad_request' });
+    expect(b.call({ token: T, action: 'readSlips', images: [{ name: 'x', mime: 'image/png', base64: '***not base64***' }] })).toEqual({ ok: false, error: 'bad_request' });
+    expect(b.call({ token: T, action: 'readSlips', images: [{ name: 'x', mime: 'image/png', base64: 'A'.repeat(6 * 1024 * 1024 + 4) }] })).toEqual({ ok: false, error: 'bad_request' });
     expect(b.fetchCalls).toHaveLength(0);
-    expect(b.call({ token: T, action: 'readSlips', images: Array.from({ length: 10 }, (_, i) => img(`j${i}`)) }).items).toHaveLength(10);
+    expect(b.call({ token: T, action: 'readSlips', images: Array.from({ length: 4 }, (_, i) => img(`j${i}`)) }).items).toHaveLength(4);
   });
 
   it('calls Gemini with default and overridden model, key in header, JSON schema output', () => {
@@ -296,5 +310,117 @@ describe('stock tables', () => {
     delete b.sheets.stock_events;
     expect(b.call({ token: T, action: 'upsert', table: 'stock_events', rows: [{ id: 'e1', amount: '12.30' }] })).toEqual({ ok: true, count: 1 });
     expect(b.call({ token: T, action: 'pull' }).data.stock_events[0].amount).toBe('12.30');
+  });
+});
+
+describe('fix round 1', () => {
+  it('writes each inbox row right after its own Gemini call (a later failure keeps finished slips)', () => {
+    let n = 0;
+    let b: ReturnType<typeof load>;
+    const seen: number[] = [];
+    b = load({
+      props: { GEMINI_API_KEY: 'k' },
+      fetch: () => {
+        seen.push(b.sheets.stock_inbox.grid.slice(1).filter((r) => r && r[0]).length);
+        if (++n === 2) return new Error('timeout');
+        return geminiOk(BUY);
+      },
+    });
+    b.run('setup()');
+    const r = b.call({ token: T, action: 'readSlips', images: [img('a'), img('b')] });
+    expect(seen).toEqual([0, 1]); // first row already stored when the second call starts
+    expect(r.items.map((i: any) => i.warnings)).toEqual([[], ['ai_failed']]);
+    expect(b.call({ token: T, action: 'pull' }).data.stock_inbox).toHaveLength(2);
+  });
+
+  it('sticky ai_failed: re-upload re-runs Gemini and updates the same row; good items never re-run', () => {
+    let ok = false;
+    const b = load({ props: { GEMINI_API_KEY: 'k' }, fetch: () => (ok ? geminiOk(BUY) : { code: 500, body: '' }) });
+    b.run('setup()');
+    const first = b.call({ token: T, action: 'readSlips', images: [img('a')] }).items[0];
+    expect(first.warnings).toEqual(['ai_failed']);
+    ok = true;
+    const second = b.call({ token: T, action: 'readSlips', images: [img('a')] }).items[0];
+    expect(second.id).toBe(first.id);
+    expect(second.draft.kind).toBe('buy');
+    expect(second.warnings).toEqual([]);
+    expect(b.call({ token: T, action: 'pull' }).data.stock_inbox).toHaveLength(1);
+    const calls = b.fetchCalls.length;
+    b.call({ token: T, action: 'readSlips', images: [img('a')] });
+    expect(b.fetchCalls.length).toBe(calls);
+  });
+
+  it('retries once on 429/5xx and logs only the code', () => {
+    let n = 0;
+    const b = load({ props: { GEMINI_API_KEY: 'secret-key' }, fetch: () => (++n === 1 ? { code: 429, body: 'x' } : geminiOk(BUY)) });
+    b.run('setup()');
+    const it1 = b.call({ token: T, action: 'readSlips', images: [img('a')] }).items[0];
+    expect(it1.warnings).toEqual([]);
+    expect(b.fetchCalls).toHaveLength(2);
+    const c = load({ props: { GEMINI_API_KEY: 'k' }, fetch: () => ({ code: 400, body: 'x' }) });
+    c.run('setup()');
+    c.call({ token: T, action: 'readSlips', images: [img('a')] });
+    expect(c.fetchCalls).toHaveLength(1); // 400 is not retried
+  });
+
+  it('prices polls while cells show Loading', () => {
+    let polls = 0;
+    const resolver: Resolver = (f) => {
+      if (f.includes('NASDAQ:AAPL')) return ++polls <= 2 ? 'Loading...' : '189.5';
+      return '34.5';
+    };
+    const b = load({ resolver });
+    const r = b.call({ token: T, action: 'prices', symbols: ['NASDAQ:AAPL'], dates: [] });
+    expect(r.prices['NASDAQ:AAPL'].price).toBe('189.5');
+    expect(b.sleeps.length).toBeGreaterThanOrEqual(1);
+    expect(b.sleeps.every((ms) => ms === 1500)).toBe(true);
+    const never = load({ resolver: () => 'Loading...' });
+    const r2 = never.call({ token: T, action: 'prices', symbols: ['X'], dates: [] });
+    expect(r2.prices.X.price).toBeNull();
+    expect(never.sleeps).toHaveLength(5);
+  });
+
+  it('prices: a held lock does not block reading cached prices, but blocks writing new ones', () => {
+    const b = load({ resolver: () => '10.5' });
+    const req = { token: T, action: 'prices', symbols: ['X'], dates: [] };
+    b.call(req);
+    b.state.lockOk = false;
+    expect(b.call(req).prices.X.price).toBe('10.5');
+    expect(b.call({ ...req, symbols: ['X', 'Y'] })).toEqual({ ok: false, error: 'busy' });
+  });
+
+  it('insertSheet race: uses the tab that now exists, else rethrows', () => {
+    const b = load();
+    b.run('setup()');
+    delete b.sheets.stock_events;
+    b.state.race = true;
+    expect(b.call({ token: T, action: 'pull' }).data.stock_events).toEqual([]);
+    const c = load();
+    c.run('setup()');
+    delete c.sheets.stock_events;
+    c.state.insertFails = true;
+    expect(c.call({ token: T, action: 'pull' })).toEqual({ ok: false, error: 'server_error' });
+  });
+
+  it('drops bad symbol/orderRef/date strings with warnings', () => {
+    const long = 'A'.repeat(33);
+    const b = load({ props: { GEMINI_API_KEY: 'k' }, fetch: () => geminiOk({ ...BUY, symbol: 'AAPL; DROP', orderRef: 'x'.repeat(65), date: '2026-02-30' }) });
+    b.run('setup()');
+    const i1 = b.call({ token: T, action: 'readSlips', images: [img('a')] }).items[0];
+    expect(i1.draft.symbol).toBeUndefined();
+    expect(i1.draft.orderRef).toBeUndefined();
+    expect(i1.draft.date).toBeUndefined();
+    expect(i1.warnings).toEqual(expect.arrayContaining(['bad_symbol', 'bad_ref', 'bad_date']));
+    const c = load({ props: { GEMINI_API_KEY: 'k' }, fetch: () => geminiOk({ ...BUY, symbol: long, orderRef: 'a\nb' }) });
+    c.run('setup()');
+    const i2 = c.call({ token: T, action: 'readSlips', images: [img('a')] }).items[0];
+    expect(i2.warnings).toEqual(expect.arrayContaining(['bad_symbol', 'bad_ref']));
+  });
+
+  it('comma-decimal display text becomes null', () => {
+    const b = load({ resolver: (f) => (f.includes('AAPL') ? '189,5' : '1,234.5') });
+    const r = b.call({ token: T, action: 'prices', symbols: ['NASDAQ:AAPL'], dates: [] });
+    expect(r.prices['NASDAQ:AAPL'].price).toBeNull();
+    expect(r.usdThb.now).toBe('1234.5');
   });
 });

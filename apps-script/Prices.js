@@ -27,7 +27,9 @@ function dateKeyOfFormula_(f) {
 // Display text -> exact decimal string or null (#N/A, errors, empty, anything that is not a plain number).
 function decOrNull_(display) {
   if (display === undefined || display === null) return null;
-  var s = String(display).replace(/,/g, '').replace(/^\s+|\s+$/g, '');
+  var s = String(display).replace(/^\s+|\s+$/g, '');
+  if (/^\d+,\d{1,2}$/.test(s)) return null; // looks like a comma-decimal locale: do not misread as thousands
+  s = s.replace(/,/g, '');
   return /^-?\d+(\.\d+)?$/.test(s) ? s : null;
 }
 
@@ -52,71 +54,98 @@ function validPricesReq_(req) {
   return true;
 }
 
+// Reads the existing layout. sheet may be null (no tab yet).
+function priceLayout_(sheet) {
+  var L = { symRow: {}, nextSymRow: 2, dateRow: {}, nextDateRow: 1 };
+  if (!sheet) return L;
+  var lastRow = Math.max(sheet.getLastRow(), 1);
+  var aF = sheet.getRange(1, 1, lastRow, 1).getFormulas();
+  for (var r = 0; r < aF.length; r++) {
+    var m = /^=GOOGLEFINANCE\("([^"]+)","price"\)$/.exec(aF[r][0]);
+    if (m) { L.symRow[m[1]] = r + 1; if (r + 2 > L.nextSymRow) L.nextSymRow = r + 2; }
+  }
+  var dF = sheet.getRange(1, 4, lastRow, 1).getFormulas();
+  for (var q = 0; q < dF.length; q++) {
+    var k = dateKeyOfFormula_(dF[q][0]);
+    if (k) { L.dateRow[k] = q + 1; if (q + 1 + PRICE_BLOCK_ROWS > L.nextDateRow) L.nextDateRow = q + 1 + PRICE_BLOCK_ROWS; }
+  }
+  return L;
+}
+
+function priceMissing_(L, req) {
+  var syms = [USDTHB].concat(req.symbols).filter(function (s) { return !L.symRow[s]; });
+  var dates = req.dates.filter(function (d) { return !L.dateRow[d]; });
+  return { syms: syms, dates: dates };
+}
+
+// Caller holds the lock. Writes only what is missing (existing formulas are never rewritten).
+function writeMissingPrices_(ss, req) {
+  var sheet = getOrCreateSheet_(ss, 'prices');
+  ensureRows_(sheet, Math.max(sheet.getLastRow(), 1));
+  var L = priceLayout_(sheet);
+  var miss = priceMissing_(L, req);
+  miss.syms.forEach(function (sym) {
+    var row = sym === USDTHB ? 1 : L.nextSymRow++;
+    ensureRows_(sheet, row);
+    sheet.getRange(row, 1, 1, 1).setFormulas([[symFormula_(sym)]]);
+  });
+  miss.dates.forEach(function (ds) {
+    ensureRows_(sheet, L.nextDateRow + PRICE_BLOCK_ROWS);
+    sheet.getRange(L.nextDateRow, 4, 1, 1).setFormulas([[dateFormula_(ds)]]);
+    L.nextDateRow += PRICE_BLOCK_ROWS;
+  });
+}
+
+function readPrices_(sheet, L, req, at) {
+  var showRows = Math.max(L.nextSymRow, L.nextDateRow + PRICE_BLOCK_ROWS);
+  ensureRows_(sheet, showRows);
+  var aD = sheet.getRange(1, 1, showRows, 1).getDisplayValues();
+  var deD = sheet.getRange(1, 4, showRows, 2).getDisplayValues();
+  var loading = false;
+  function isLoading(v) { return /loading/i.test(String(v === undefined ? '' : v)); }
+  var out = { ok: true, prices: {}, usdThb: { now: decOrNull_(aD[L.symRow[USDTHB] - 1][0]), at: at }, daily: {} };
+  if (isLoading(aD[L.symRow[USDTHB] - 1][0])) loading = true;
+  req.symbols.forEach(function (sym) {
+    var v = aD[L.symRow[sym] - 1][0];
+    if (isLoading(v)) loading = true;
+    out.prices[sym] = { price: decOrNull_(v), at: at };
+  });
+  req.dates.forEach(function (ds) {
+    var start = L.dateRow[ds] - 1; // row start is the spill header; rows start+1.. hold [Date, Close]
+    var v = null;
+    for (var i = 0; i < PRICE_BLOCK_ROWS; i++) {
+      var cells = deD[start + i] || [];
+      if (isLoading(cells[0]) || isLoading(cells[1])) loading = true;
+      if (i === 0) continue;
+      var cell = decOrNull_(cells[1]);
+      if (cell !== null) v = cell; // last available close in the window
+    }
+    out.daily[ds] = v;
+  });
+  return { out: out, loading: loading };
+}
+
 function pricesAction_(ss, req) {
   if (!validPricesReq_(req)) return { ok: false, error: 'bad_request' };
-  var lock = LockService.getScriptLock();
-  if (!lock.tryLock(LOCK_WAIT_MS)) return { ok: false, error: 'busy' };
-  try {
-    var sheet = ss.getSheetByName('prices') || ss.insertSheet('prices');
-    var lastRow = Math.max(sheet.getLastRow(), 1);
-    ensureRows_(sheet, lastRow);
-
-    // existing symbol rows (column A) and date blocks (column D)
-    var symRow = {};
-    var nextSymRow = 2;
-    var aF = sheet.getRange(1, 1, lastRow, 1).getFormulas();
-    for (var r = 0; r < aF.length; r++) {
-      var m = /^=GOOGLEFINANCE\("([^"]+)","price"\)$/.exec(aF[r][0]);
-      if (m) { symRow[m[1]] = r + 1; if (r + 2 > nextSymRow) nextSymRow = r + 2; }
+  // Lock only while writing missing formulas; cached reads never wait on it.
+  var sheet = ss.getSheetByName('prices');
+  if (!sheet || priceMissing_(priceLayout_(sheet), req).syms.length || priceMissing_(priceLayout_(sheet), req).dates.length) {
+    var lock = LockService.getScriptLock();
+    if (!lock.tryLock(LOCK_WAIT_MS)) return { ok: false, error: 'busy' };
+    try {
+      writeMissingPrices_(ss, req);
+    } finally {
+      lock.releaseLock();
     }
-    var dateRow = {};
-    var nextDateRow = 1;
-    var dF = sheet.getRange(1, 4, lastRow, 1).getFormulas();
-    for (var q = 0; q < dF.length; q++) {
-      var k = dateKeyOfFormula_(dF[q][0]);
-      if (k) { dateRow[k] = q + 1; if (q + 1 + PRICE_BLOCK_ROWS > nextDateRow) nextDateRow = q + 1 + PRICE_BLOCK_ROWS; }
-    }
-
-    // write only what is missing (cache: existing formulas are never rewritten)
-    var need = [USDTHB].concat(req.symbols);
-    need.forEach(function (sym) {
-      if (symRow[sym]) return;
-      var row = sym === USDTHB ? 1 : nextSymRow;
-      if (sym !== USDTHB) nextSymRow++;
-      ensureRows_(sheet, row);
-      sheet.getRange(row, 1, 1, 1).setFormulas([[symFormula_(sym)]]);
-      symRow[sym] = row;
-    });
-    req.dates.forEach(function (ds) {
-      if (dateRow[ds]) return;
-      ensureRows_(sheet, nextDateRow + PRICE_BLOCK_ROWS);
-      sheet.getRange(nextDateRow, 4, 1, 1).setFormulas([[dateFormula_(ds)]]);
-      dateRow[ds] = nextDateRow;
-      nextDateRow += PRICE_BLOCK_ROWS;
-    });
-    SpreadsheetApp.flush();
-
-    var at = new Date().toISOString();
-    var out = { ok: true, prices: {}, usdThb: { now: null, at: at }, daily: {} };
-    var showRows = Math.max(nextSymRow, nextDateRow + PRICE_BLOCK_ROWS);
-    ensureRows_(sheet, showRows);
-    var aD = sheet.getRange(1, 1, showRows, 1).getDisplayValues();
-    var deD = sheet.getRange(1, 4, showRows, 2).getDisplayValues();
-    out.usdThb.now = decOrNull_(aD[symRow[USDTHB] - 1][0]);
-    req.symbols.forEach(function (sym) {
-      out.prices[sym] = { price: decOrNull_(aD[symRow[sym] - 1][0]), at: at };
-    });
-    req.dates.forEach(function (ds) {
-      var start = dateRow[ds] - 1; // rows start+1 .. start+7 hold the spill (row start is the header)
-      var v = null;
-      for (var i = 1; i < PRICE_BLOCK_ROWS; i++) {
-        var cell = decOrNull_((deD[start + i] || [])[1]);
-        if (cell !== null) v = cell; // last available close in the window
-      }
-      out.daily[ds] = v;
-    });
-    return out;
-  } finally {
-    lock.releaseLock();
+    sheet = ss.getSheetByName('prices');
   }
+  SpreadsheetApp.flush();
+  var L = priceLayout_(sheet);
+  var at = new Date().toISOString();
+  var res = readPrices_(sheet, L, req, at);
+  for (var n = 0; n < 5 && res.loading; n++) {
+    Utilities.sleep(1500);
+    res = readPrices_(sheet, L, req, at);
+  }
+  return res.out;
 }

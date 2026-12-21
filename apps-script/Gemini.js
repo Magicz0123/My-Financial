@@ -1,6 +1,8 @@
 // 'readSlips' action: Dime! slip images -> Gemini -> rows in stock_inbox ONLY (status 'review').
 // Nothing here ever writes to stock_events: the user confirms drafts in the app.
-var SLIP_MAX_IMAGES = 10;
+var SLIP_MAX_IMAGES = 4;
+var SLIP_MAX_BASE64 = 6 * 1024 * 1024; // chars per image
+var SLIP_MIMES = ['image/jpeg', 'image/png', 'image/webp', 'image/heic', 'image/heif'];
 var SLIP_KINDS = ['buy', 'sell', 'dividend', 'fx_buy', 'fx_sell', 'deposit', 'withdraw'];
 var SLIP_NUM_FIELDS = ['shares', 'price', 'amount', 'thb', 'usd', 'rate', 'commission', 'vat', 'otherFee',
   'gross', 'whtRate', 'wht', 'net', 'companyTaxRate'];
@@ -39,18 +41,32 @@ function hexSha256_(bytes) {
 }
 
 // Raw model JSON -> {draft, warnings}. Keeps only known fields; null/unreadable stays absent (never 0).
+function realDate_(v) {
+  if (typeof v !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(v)) return false;
+  var p = v.split('-').map(Number);
+  var d = new Date(Date.UTC(p[0], p[1] - 1, p[2]));
+  return d.getUTCFullYear() === p[0] && d.getUTCMonth() === p[1] - 1 && d.getUTCDate() === p[2];
+}
+
 function buildDraft_(raw) {
   var draft = {};
   var warnings = [];
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
   if (SLIP_KINDS.indexOf(raw.kind) >= 0) draft.kind = raw.kind; else warnings.push('kind_unread');
   if (raw.market === 'US' || raw.market === 'TH') draft.market = raw.market;
-  if (typeof raw.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(raw.date)) draft.date = raw.date;
+  if (raw.date !== null && raw.date !== undefined && raw.date !== '') {
+    if (realDate_(raw.date)) draft.date = raw.date; else warnings.push('bad_date');
+  }
   if (raw.feeCurrency === 'USD' || raw.feeCurrency === 'THB') draft.feeCurrency = raw.feeCurrency;
   if (typeof raw.promoFree === 'boolean') draft.promoFree = raw.promoFree;
-  SLIP_TEXT_FIELDS.forEach(function (f) {
-    if (typeof raw[f] === 'string' && raw[f] !== '') draft[f] = raw[f];
-  });
+  if (raw.symbol !== null && raw.symbol !== undefined && raw.symbol !== '') {
+    if (typeof raw.symbol === 'string' && raw.symbol.length <= 32 && /^[A-Za-z0-9:._-]+$/.test(raw.symbol)) draft.symbol = raw.symbol;
+    else warnings.push('bad_symbol');
+  }
+  if (raw.orderRef !== null && raw.orderRef !== undefined && raw.orderRef !== '') {
+    if (typeof raw.orderRef === 'string' && raw.orderRef.length <= 64 && !/[\x00-\x1F\x7F]/.test(raw.orderRef)) draft.orderRef = raw.orderRef;
+    else warnings.push('bad_ref');
+  }
   SLIP_NUM_FIELDS.forEach(function (f) {
     var v = raw[f];
     if (v === null || v === undefined || v === '') return;
@@ -66,25 +82,32 @@ function buildDraft_(raw) {
   return { draft: draft, warnings: warnings };
 }
 
-// Never throws: any failure -> null.
+// Never throws: any failure -> null. Retries once on HTTP 429/5xx. Logs only the HTTP code.
 function callGemini_(img, apiKey, model) {
   try {
     var url = 'https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(model) + ':generateContent';
-    var payload = {
+    var payload = JSON.stringify({
       contents: [{ role: 'user', parts: [{ text: SLIP_PROMPT }, { inline_data: { mime_type: img.mime, data: img.base64 } }] }],
       generationConfig: { responseMimeType: 'application/json', responseSchema: slipSchema_(), temperature: 0 }
-    };
-    var res = UrlFetchApp.fetch(url, {
-      method: 'post',
-      contentType: 'application/json',
-      headers: { 'x-goog-api-key': apiKey },
-      payload: JSON.stringify(payload),
-      muteHttpExceptions: true
     });
-    if (res.getResponseCode() !== 200) return null;
-    var body = JSON.parse(res.getContentText());
-    var text = body.candidates[0].content.parts[0].text;
-    return buildDraft_(JSON.parse(text));
+    for (var attempt = 0; attempt < 2; attempt++) {
+      var res = UrlFetchApp.fetch(url, {
+        method: 'post',
+        contentType: 'application/json',
+        headers: { 'x-goog-api-key': apiKey },
+        payload: payload,
+        muteHttpExceptions: true
+      });
+      var code = res.getResponseCode();
+      if (code === 200) {
+        var body = JSON.parse(res.getContentText());
+        return buildDraft_(JSON.parse(body.candidates[0].content.parts[0].text));
+      }
+      Logger.log('gemini http ' + code);
+      if (attempt === 0 && (code === 429 || code >= 500)) { Utilities.sleep(1000); continue; }
+      return null;
+    }
+    return null;
   } catch (e) {
     return null;
   }
@@ -93,60 +116,75 @@ function callGemini_(img, apiKey, model) {
 function validSlipImages_(images) {
   if (!Array.isArray(images) || images.length < 1 || images.length > SLIP_MAX_IMAGES) return false;
   return images.every(function (im) {
-    return im && typeof im === 'object' && typeof im.mime === 'string' && /^image\/[A-Za-z0-9.+-]+$/.test(im.mime) &&
-      typeof im.base64 === 'string' && im.base64.length > 0;
+    return im && typeof im === 'object' && SLIP_MIMES.indexOf(im.mime) >= 0 &&
+      typeof im.base64 === 'string' && im.base64.length > 0 && im.base64.length <= SLIP_MAX_BASE64;
   });
 }
 
-function readSlipsAction_(ss, req) {
-  if (!validSlipImages_(req.images)) return { ok: false, error: 'bad_request' };
-  var props = PropertiesService.getScriptProperties();
-  var apiKey = props.getProperty('GEMINI_API_KEY');
-  if (!apiKey) return { ok: false, error: 'ai_not_configured' };
-  var model = props.getProperty('GEMINI_MODEL') || GEMINI_DEFAULT_MODEL;
+function retryableSlip_(it) {
+  return it.status === 'review' && Array.isArray(it.warnings) && it.warnings.indexOf('ai_failed') >= 0 &&
+    (!it.draft || Object.keys(it.draft).length === 0);
+}
 
-  var hashes = req.images.map(function (im) { return hexSha256_(Utilities.base64Decode(im.base64)); });
-  function liveByHash() {
-    var m = {};
-    readTable_(ss, 'stock_inbox').forEach(function (it) {
-      if (it.status !== 'discarded' && it.imageHash && !m[it.imageHash]) m[it.imageHash] = it;
-    });
-    return m;
-  }
-
-  // Gemini calls happen outside the lock (slow); only distinct, not-yet-known hashes are sent.
-  var known = liveByHash();
-  var ai = {};
-  req.images.forEach(function (im, i) {
-    var h = hashes[i];
-    if (known[h] || ai.hasOwnProperty(h)) return;
-    ai[h] = callGemini_(im, apiKey, model);
+function liveSlipsByHash_(ss) {
+  var m = {};
+  readTable_(ss, 'stock_inbox').forEach(function (it) {
+    if (it.status !== 'discarded' && it.imageHash && !m[it.imageHash]) m[it.imageHash] = it;
   });
+  return m;
+}
 
+// One image: Gemini outside the lock, then lock + re-check + write ITS row + release, so a later
+// timeout keeps every slip that already finished. Returns {item} or {error}.
+function processSlip_(ss, im, h, apiKey, model, done) {
+  if (done[h]) return { item: done[h] };
+  var ex = liveSlipsByHash_(ss)[h];
+  if (ex && !retryableSlip_(ex)) return { item: (done[h] = ex) };
+  var r = callGemini_(im, apiKey, model);
   var lock = LockService.getScriptLock();
-  if (!lock.tryLock(LOCK_WAIT_MS)) return { ok: false, error: 'busy' };
+  if (!lock.tryLock(LOCK_WAIT_MS)) return { error: 'busy' };
   try {
-    var live = liveByHash(); // re-read: another request may have inserted meanwhile
-    var fresh = [];
-    var items = hashes.map(function (h) {
-      if (live[h]) return live[h];
-      var r = ai[h];
-      var item = {
-        id: Utilities.getUuid(),
-        createdAt: new Date().toISOString(),
+    var cur = liveSlipsByHash_(ss)[h]; // re-read: another request may have written meanwhile
+    var item;
+    if (cur && !retryableSlip_(cur)) item = cur;
+    else if (cur && !r) item = cur; // retry failed again: keep the row as is
+    else {
+      item = {
+        id: cur ? cur.id : Utilities.getUuid(), // sticky ai_failed: update that row in place
+        createdAt: cur ? cur.createdAt : new Date().toISOString(),
         status: 'review',
         draft: r ? r.draft : {},
         warnings: r ? r.warnings : ['ai_failed'],
         imageHash: h
       };
-      live[h] = item;
-      fresh.push(item);
-      return item;
-    });
-    if (fresh.length) upsertRows(ss, 'stock_inbox', fresh);
-    SpreadsheetApp.flush(); // commit before the lock is released
-    return { ok: true, items: items };
+      upsertRows(ss, 'stock_inbox', [item]);
+      SpreadsheetApp.flush(); // commit before the lock is released
+    }
+    done[h] = item;
+    return { item: item };
   } finally {
     lock.releaseLock();
   }
+}
+
+function readSlipsAction_(ss, req) {
+  if (!validSlipImages_(req.images)) return { ok: false, error: 'bad_request' };
+  var hashes;
+  try {
+    hashes = req.images.map(function (im) { return hexSha256_(Utilities.base64Decode(im.base64)); });
+  } catch (e) {
+    return { ok: false, error: 'bad_request' };
+  }
+  var props = PropertiesService.getScriptProperties();
+  var apiKey = props.getProperty('GEMINI_API_KEY');
+  if (!apiKey) return { ok: false, error: 'ai_not_configured' };
+  var model = props.getProperty('GEMINI_MODEL') || GEMINI_DEFAULT_MODEL;
+  var done = {};
+  var items = [];
+  for (var i = 0; i < req.images.length; i++) {
+    var r = processSlip_(ss, req.images[i], hashes[i], apiKey, model, done);
+    if (r.error) return { ok: false, error: r.error };
+    items.push(r.item);
+  }
+  return { ok: true, items: items };
 }

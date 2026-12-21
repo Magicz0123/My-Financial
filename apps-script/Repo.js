@@ -34,10 +34,23 @@ function isDate_(v) { return Object.prototype.toString.call(v) === '[object Date
 function isStock_(table) { return STOCK_TABLES.indexOf(table) >= 0; }
 
 // Creates a missing stock tab (plain-text format + header) so a phase-1 sheet works without re-running setup().
+// insertSheet can race with a concurrent request that just created the tab: then use that one.
+function getOrCreateSheet_(ss, name) {
+  var sheet = ss.getSheetByName(name);
+  if (sheet) return sheet;
+  try {
+    return ss.insertSheet(name);
+  } catch (e) {
+    sheet = ss.getSheetByName(name);
+    if (sheet) return sheet;
+    throw e;
+  }
+}
+
 function ensureTable_(ss, table) {
   var sheet = ss.getSheetByName(table);
   if (sheet) return sheet;
-  sheet = ss.insertSheet(table);
+  sheet = getOrCreateSheet_(ss, table);
   var n = FIELDS[table].length;
   sheet.getRange(1, 1, sheet.getMaxRows(), n).setNumberFormat('@');
   sheet.getRange(1, 1, 1, n).setValues([FIELDS[table]]);

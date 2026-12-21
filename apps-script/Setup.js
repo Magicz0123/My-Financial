@@ -46,7 +46,7 @@ function seedMissing_(ss, table, rows) {
 function setup() {
   var ss = SpreadsheetApp.getActiveSpreadsheet();
   Object.keys(FIELDS).forEach(function (table) {
-    var sheet = ss.getSheetByName(table) || ss.insertSheet(table);
+    var sheet = getOrCreateSheet_(ss, table);
     var n = FIELDS[table].length;
     // plain text so Sheets does not turn 'YYYY-MM-DD' into dates; reads coerce numbers back
     sheet.getRange(1, 1, sheet.getMaxRows(), n).setNumberFormat('@');
