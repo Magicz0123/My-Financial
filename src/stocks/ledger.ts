@@ -1,15 +1,15 @@
 import type { DateStr } from '../core/types';
-import type { Dec, Market, Q, StockEvent } from './types';
+import type { Dec, Market, Q, StockEvent, StockEventKind } from './types';
 import { q, add, sub, mul, div, cmp, isZero } from './num';
 
 /** A USD lot. thbCostLeft null = THB cost unknown (no slip rate and no daily rate). */
 export interface UsdLot { sourceId: string; date: DateStr; usdLeft: Q; thbCostLeft: Q | null; estimated: boolean }
 /** Average cost = cost ÷ shares (display only). costThbIncomplete: some THB cost could not be priced (missing_rate). */
 export interface Holding { market: Market; symbol: string; shares: Q; costNative: Q; costThb: Q; freeShares: Q; costThbIncomplete: boolean }
-/** THB fields are null when no rate was available for that event (never guessed). */
+/** THB fields are null when no rate was available (never guessed); gains are null on an oversell (history incomplete). */
 export interface Realized {
   eventId: string; date: DateStr; market: Market; symbol: string;
-  proceedsNative: Q; costNative: Q; gainNative: Q;
+  proceedsNative: Q; costNative: Q; gainNative: Q | null;
   proceedsThb: Q | null; costThb: Q; gainThb: Q | null;
 }
 export interface FxRealized { eventId: string; date: DateStr; usd: Q; thbCost: Q | null; thbReceived: Q | null; gainThb: Q | null; lots: { sourceId: string; usd: Q; thbCost: Q | null }[] }
@@ -17,7 +17,9 @@ export interface DividendRow {
   eventId: string; date: DateStr; market: Market; symbol: string;
   gross: Q; wht: Q; net: Q; grossThb: Q | null; whtThb: Q | null; netThb: Q | null; estimated: boolean;
 }
-export type LedgerWarning = 'missing_fx' | 'oversell' | 'rate_estimated' | 'amount_mismatch' | 'missing_rate';
+export type LedgerWarning =
+  | 'missing_fx' | 'oversell' | 'rate_estimated' | 'amount_mismatch' | 'missing_rate'
+  | 'missing_amount' | 'bad_split' | 'bad_value';
 export interface Ledger {
   holdings: Holding[]; usdLots: UsdLot[]; realized: Realized[]; fx: FxRealized[]; dividends: DividendRow[];
   feesThb: { date: DateStr; thb: Q }[];
@@ -26,14 +28,38 @@ export interface Ledger {
 
 const ZERO = q(0);
 const CENT = q('0.01');
-const opt = (d?: Dec): Q | null => (d === undefined || d === '' ? null : q(d));
-const nz = (d?: Dec): Q => opt(d) ?? ZERO;
+const SCALE = 10n ** 18n;
+const SCALE_Q = q(SCALE);
+const DEFAULT_WHT: Record<Market, Q> = { US: q('0.15'), TH: q('0.10') };
+/** Same-day order: money in first, then income/sales, then purchases, money out last. */
+const KIND_RANK: Record<StockEventKind, number> = {
+  fx_buy: 0, deposit: 1, dividend: 2, sell: 3, split: 4, free_share: 5, buy: 6, fx_sell: 7, withdraw: 8,
+};
+
+/**
+ * Quantize to 18 decimal places, half-up away from zero. Used only for the cost REMOVED by a
+ * partial sell / partial lot use and for converted fees, so fractions stay bounded; the remainder
+ * is always total − removed, and a full sell/lot use removes the remainder exactly.
+ */
+function quant(a: Q): Q {
+  const neg = a.n < 0n;
+  const abs = neg ? -a.n : a.n;
+  const r = (abs * SCALE * 2n + a.d) / (2n * a.d);
+  return div(q(neg ? -r : r), SCALE_Q);
+}
 const minQ = (a: Q, b: Q) => (cmp(a, b) <= 0 ? a : b);
 const absQ = (a: Q): Q => (a.n < 0n ? { n: -a.n, d: a.d } : a);
+const pos = (a: Q | null): Q | null => (a && a.n > 0n ? a : null);
 const marketOf = (e: StockEvent): Market => e.market ?? (e.symbol?.includes(':') ? 'US' : 'TH');
+const tryQ = (d: Dec | null | undefined): Q | null | 'bad' => {
+  if (d === undefined || d === null || d === '') return null;
+  try { return q(d); } catch { return 'bad'; }
+};
 
 function byOrder(a: StockEvent, b: StockEvent): number {
   if (a.date !== b.date) return a.date < b.date ? -1 : 1;
+  const k = (KIND_RANK[a.kind] ?? 99) - (KIND_RANK[b.kind] ?? 99);
+  if (k !== 0) return k;
   if (a.createdAt !== b.createdAt) return a.createdAt < b.createdAt ? -1 : 1;
   return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
 }
@@ -47,27 +73,42 @@ export function computeLedger(events: StockEvent[], dailyRate: (date: DateStr) =
   const dividends: DividendRow[] = [];
   const feesThb: { date: DateStr; thb: Q }[] = [];
   const warnings: Ledger['warnings'] = [];
+  const seen = new Set<string>();
 
   const warn = (eventId: string, code: LedgerWarning) => {
-    if (!warnings.some(w => w.eventId === eventId && w.code === code)) warnings.push({ eventId, code });
+    const key = eventId + '\u0000' + code;
+    if (!seen.has(key)) { seen.add(key); warnings.push({ eventId, code }); }
   };
-  /** Slip rate first, else daily rate. daily = estimated. */
+  /** Parse a field of e; unparsable → warning bad_value and treated as missing. Never throws. */
+  const val = (e: StockEvent, d?: Dec): Q | null => {
+    const r = tryQ(d);
+    if (r === 'bad') { warn(e.id, 'bad_value'); return null; }
+    return r;
+  };
+  const nz = (e: StockEvent, d?: Dec): Q => val(e, d) ?? ZERO;
+  const daily = (date: DateStr): Q | null => { const r = tryQ(dailyRate(date)); return r === 'bad' ? null : pos(r); };
+  /** Slip rate first, else daily rate. A '0' rate counts as missing. */
   const rateOf = (e: StockEvent): { r: Q; daily: boolean } | null => {
-    if (opt(e.rate)) return { r: q(e.rate!), daily: e.rateSource === 'daily' };
-    const d = dailyRate(e.date);
-    return d ? { r: q(d), daily: true } : null;
+    const slip = pos(val(e, e.rate));
+    if (slip) return { r: slip, daily: e.rateSource === 'daily' };
+    const d = daily(e.date);
+    return d ? { r: d, daily: true } : null;
   };
   /** For USD not covered by lots: daily rate first (missing_fx rule), else the slip rate. */
-  const shortfallRate = (e: StockEvent): Q | null => {
-    const d = dailyRate(e.date);
-    return d ? q(d) : opt(e.rate);
-  };
+  const shortfallRate = (e: StockEvent): Q | null => daily(e.date) ?? pos(val(e, e.rate));
   const holdingOf = (e: StockEvent): Holding => {
     const market = marketOf(e), symbol = e.symbol ?? '';
     const key = market + '|' + symbol;
     let h = holdings.get(key);
     if (!h) { h = { market, symbol, shares: ZERO, costNative: ZERO, costThb: ZERO, freeShares: ZERO, costThbIncomplete: false }; holdings.set(key, h); }
     return h;
+  };
+  /** shares field for trades: missing → missing_amount, bad → bad_value; either way the event is skipped. */
+  const sharesOf = (e: StockEvent): Q | null => {
+    const s = val(e, e.shares);
+    if (!s) { if (tryQ(e.shares) === null) warn(e.id, 'missing_amount'); return null; }
+    if (s.n <= 0n) { warn(e.id, 'bad_value'); return null; }
+    return s;
   };
 
   /** Draw USD from lots FIFO. thb = THB cost of known parts; unknown = some part could not be priced. */
@@ -76,17 +117,18 @@ export function computeLedger(events: StockEvent[], dailyRate: (date: DateStr) =
     const parts: { sourceId: string; usd: Q; thbCost: Q | null }[] = [];
     while (cmp(need, ZERO) > 0 && lots.length > 0) {
       const lot = lots[0];
-      const take = minQ(need, lot.usdLeft);
+      const all = cmp(need, lot.usdLeft) >= 0;
+      const take = all ? lot.usdLeft : need;
       let part: Q | null = null;
       if (lot.thbCostLeft) {
-        part = cmp(take, lot.usdLeft) === 0 ? lot.thbCostLeft : div(mul(lot.thbCostLeft, take), lot.usdLeft);
+        part = all ? lot.thbCostLeft : quant(div(mul(lot.thbCostLeft, take), lot.usdLeft));
         thb = add(thb, part);
         lot.thbCostLeft = sub(lot.thbCostLeft, part);
       } else unknown = true;
       lot.usdLeft = sub(lot.usdLeft, take);
       parts.push({ sourceId: lot.sourceId, usd: take, thbCost: part });
       need = sub(need, take);
-      if (isZero(lot.usdLeft)) lots.shift();
+      if (all) lots.shift();
     }
     if (cmp(need, ZERO) > 0) {
       warn(e.id, 'missing_fx');
@@ -97,11 +139,27 @@ export function computeLedger(events: StockEvent[], dailyRate: (date: DateStr) =
     return { thb, unknown, parts };
   };
 
-  /** Fees of a trade: total in fee currency, split by whether it is the trade currency. */
+  /** Fees of a trade: total in fee currency, and whether that is the trade currency. */
   const feesOf = (e: StockEvent, tradeCur: 'USD' | 'THB') => {
-    const total = add(add(nz(e.commission), nz(e.vat)), nz(e.otherFee));
+    const total = add(add(nz(e, e.commission), nz(e, e.vat)), nz(e, e.otherFee));
     const cur = e.feeCurrency ?? tradeCur;
     return { total, same: cur === tradeCur };
+  };
+  /** Trade value before fees: slip amount wins; mismatch with price × shares warned only when price is given. */
+  const tradeValue = (e: StockEvent, shares: Q): Q | null => {
+    const price = val(e, e.price);
+    const amount = val(e, e.amount);
+    const pxs = price ? mul(price, shares) : null;
+    if (amount && pxs && cmp(absQ(sub(pxs, amount)), CENT) > 0) warn(e.id, 'amount_mismatch');
+    const v = amount ?? pxs;
+    if (!v) warn(e.id, 'missing_amount');
+    return v;
+  };
+  /** USD amount of an fx event: usd field, else thb ÷ rate; null → missing_amount. */
+  const fxUsd = (e: StockEvent, thb: Q | null, rate: Q | null): Q | null => {
+    const usd = pos(val(e, e.usd)) ?? (thb && rate ? div(thb, rate) : null);
+    if (!usd) warn(e.id, 'missing_amount');
+    return usd;
   };
 
   for (const e of evs) {
@@ -109,20 +167,23 @@ export function computeLedger(events: StockEvent[], dailyRate: (date: DateStr) =
       case 'deposit': case 'withdraw': break;
 
       case 'fx_buy': {
-        const usd = nz(e.usd);
-        let thb = opt(e.thb);
-        if (!thb && opt(e.rate)) thb = mul(usd, q(e.rate!));
+        const rate = pos(val(e, e.rate));
+        let thb = val(e, e.thb);
+        const usd = fxUsd(e, thb, rate);
+        if (!usd) break;
+        if (!thb && rate) thb = mul(usd, rate);
         if (!thb) warn(e.id, 'missing_rate');
-        if (!isZero(usd)) lots.push({ sourceId: e.id, date: e.date, usdLeft: usd, thbCostLeft: thb, estimated: e.rateSource === 'daily' || !!e.estimated });
+        lots.push({ sourceId: e.id, date: e.date, usdLeft: usd, thbCostLeft: thb, estimated: e.rateSource === 'daily' || !!e.estimated });
         break;
       }
 
       case 'fx_sell': {
-        const usd = nz(e.usd);
-        let thbReceived = opt(e.thb);
-        if (!thbReceived && opt(e.rate)) thbReceived = mul(usd, q(e.rate!));
+        const rate = pos(val(e, e.rate));
+        const thb = val(e, e.thb);
+        const usd = fxUsd(e, thb, rate);
+        if (!usd) break;
+        const received = thb ?? (rate ? mul(usd, rate) : null);
         const d = draw(e, usd);
-        const received = thbReceived;
         if (!received) warn(e.id, 'missing_rate');
         const thbCost = d.unknown ? null : d.thb;
         fx.push({ eventId: e.id, date: e.date, usd, thbCost, thbReceived: received,
@@ -133,18 +194,17 @@ export function computeLedger(events: StockEvent[], dailyRate: (date: DateStr) =
       case 'buy': {
         const market = marketOf(e);
         const tradeCur = market === 'US' ? 'USD' : 'THB';
-        const shares = nz(e.shares);
-        const pxs = mul(nz(e.price), shares);
-        const amount = opt(e.amount);
-        if (amount && cmp(absQ(sub(pxs, amount)), CENT) > 0) warn(e.id, 'amount_mismatch');
-        const base = amount ?? pxs;
+        const shares = sharesOf(e);
+        if (!shares) break;
+        const base = tradeValue(e, shares);
+        if (!base) break;
         const fee = feesOf(e, tradeCur);
-        const rate = rateOf(e);
+        const rate = fee.same ? null : rateOf(e);
         const h = holdingOf(e);
         let feeNative = ZERO;
         if (fee.same) feeNative = fee.total;
         else if (!isZero(fee.total)) {
-          if (rate) feeNative = tradeCur === 'USD' ? div(fee.total, rate.r) : mul(fee.total, rate.r);
+          if (rate) feeNative = tradeCur === 'USD' ? quant(div(fee.total, rate.r)) : mul(fee.total, rate.r);
           else warn(e.id, 'missing_rate');
         }
         const costNative = add(base, feeNative);
@@ -156,13 +216,12 @@ export function computeLedger(events: StockEvent[], dailyRate: (date: DateStr) =
           const d = draw(e, usdDrawn);
           costThb = d.thb; incomplete = d.unknown;
           if (fee.same) {
-            if (!isZero(fee.total) && !d.unknown) feeThb = div(mul(d.thb, fee.total), usdDrawn);
+            if (!isZero(fee.total) && !d.unknown) feeThb = quant(div(mul(d.thb, fee.total), usdDrawn));
           } else if (!isZero(fee.total)) { costThb = add(costThb, fee.total); feeThb = fee.total; }
-        } else {
-          if (fee.same) { costThb = costNative; feeThb = fee.total; }
-          else if (rate || isZero(fee.total)) { costThb = add(base, mul(fee.total, rate ? rate.r : ZERO)); feeThb = rate ? mul(fee.total, rate.r) : null; }
-          else { costThb = base; incomplete = true; }
-        }
+        } else if (fee.same) { costThb = costNative; feeThb = fee.total; }
+        else if (isZero(fee.total)) costThb = base;
+        else if (rate) { feeThb = mul(fee.total, rate.r); costThb = add(base, feeThb); }
+        else { costThb = base; incomplete = true; }
         h.shares = add(h.shares, shares);
         h.costNative = add(h.costNative, costNative);
         h.costThb = add(h.costThb, costThb);
@@ -174,25 +233,25 @@ export function computeLedger(events: StockEvent[], dailyRate: (date: DateStr) =
       case 'sell': {
         const market = marketOf(e);
         const tradeCur = market === 'US' ? 'USD' : 'THB';
-        const shares = nz(e.shares);
-        const gross = opt(e.amount) ?? mul(nz(e.price), shares);
-        if (opt(e.amount) && cmp(absQ(sub(mul(nz(e.price), shares), q(e.amount!))), CENT) > 0) warn(e.id, 'amount_mismatch');
+        const shares = sharesOf(e);
+        if (!shares) break;
+        const gross = tradeValue(e, shares);
+        if (!gross) break;
         const fee = feesOf(e, tradeCur);
         const rate = market === 'US' || !fee.same ? rateOf(e) : null;
         const h = holdingOf(e);
 
-        // proceeds in trade currency and in THB
         let proceedsNative = gross;
         let proceedsThb: Q | null;
         let feeThb: Q | null = null;
         if (market === 'US') {
           const usdIn = fee.same ? sub(gross, fee.total) : gross;
           if (fee.same) proceedsNative = usdIn;
-          else if (!isZero(fee.total) && rate) proceedsNative = sub(gross, div(fee.total, rate.r));
+          else if (!isZero(fee.total) && rate) proceedsNative = sub(gross, quant(div(fee.total, rate.r)));
           proceedsThb = rate ? mul(usdIn, rate.r) : null;
           if (proceedsThb && !fee.same) proceedsThb = sub(proceedsThb, fee.total);
           feeThb = fee.same ? (rate ? mul(fee.total, rate.r) : null) : fee.total;
-          if (!isZero(usdIn)) lots.push({ sourceId: e.id, date: e.date, usdLeft: usdIn, thbCostLeft: rate ? mul(usdIn, rate.r) : null, estimated: !rate || rate.daily || !!e.estimated });
+          if (cmp(usdIn, ZERO) > 0) lots.push({ sourceId: e.id, date: e.date, usdLeft: usdIn, thbCostLeft: rate ? mul(usdIn, rate.r) : null, estimated: !rate || rate.daily || !!e.estimated });
           if (!rate) warn(e.id, 'missing_rate');
           else if (rate.daily) warn(e.id, 'rate_estimated');
         } else {
@@ -202,24 +261,24 @@ export function computeLedger(events: StockEvent[], dailyRate: (date: DateStr) =
         }
         if (feeThb && !isZero(feeThb)) feesThb.push({ date: e.date, thb: feeThb });
 
-        // cost removed, average cost
-        if (cmp(shares, h.shares) > 0) warn(e.id, 'oversell');
+        const over = cmp(shares, h.shares) > 0;
+        if (over) warn(e.id, 'oversell');
         const sold = minQ(shares, h.shares);
         let costNative = ZERO, costThb = ZERO;
         if (cmp(sold, ZERO) > 0) {
           const all = cmp(sold, h.shares) === 0;
-          costNative = all ? h.costNative : div(mul(h.costNative, sold), h.shares);
-          costThb = all ? h.costThb : div(mul(h.costThb, sold), h.shares);
+          costNative = all ? h.costNative : quant(div(mul(h.costNative, sold), h.shares));
+          costThb = all ? h.costThb : quant(div(mul(h.costThb, sold), h.shares));
           const left = sub(h.shares, sold);
-          h.freeShares = all ? ZERO : div(mul(h.freeShares, left), h.shares);
+          h.freeShares = all ? ZERO : minQ(left, quant(div(mul(h.freeShares, left), h.shares)));
           h.shares = left;
           h.costNative = sub(h.costNative, costNative);
           h.costThb = sub(h.costThb, costThb);
         }
         realized.push({
           eventId: e.id, date: e.date, market, symbol: h.symbol,
-          proceedsNative, costNative, gainNative: sub(proceedsNative, costNative),
-          proceedsThb, costThb, gainThb: proceedsThb && !h.costThbIncomplete ? sub(proceedsThb, costThb) : null,
+          proceedsNative, costNative, gainNative: over ? null : sub(proceedsNative, costNative),
+          proceedsThb, costThb, gainThb: !over && proceedsThb && !h.costThbIncomplete ? sub(proceedsThb, costThb) : null,
         });
         if (isZero(h.shares)) h.costThbIncomplete = false;
         break;
@@ -227,17 +286,20 @@ export function computeLedger(events: StockEvent[], dailyRate: (date: DateStr) =
 
       case 'dividend': {
         const market = marketOf(e);
-        const whtRate = opt(e.whtRate);
-        let gross = opt(e.gross), wht = opt(e.wht), net = opt(e.net);
+        const whtRate = val(e, e.whtRate);
+        let gross = val(e, e.gross), wht = val(e, e.wht), net = val(e, e.net);
         let estimated = !!e.estimated;
         if (gross) {
           if (!wht) wht = net ? sub(gross, net) : whtRate ? mul(gross, whtRate) : ZERO;
           if (!net) net = sub(gross, wht);
         } else if (net) {
           if (wht) gross = add(net, wht);
-          else if (whtRate) { gross = div(net, sub(q(1), whtRate)); wht = sub(gross, net); estimated = true; }
-          else { gross = net; wht = ZERO; }
-        } else { gross = ZERO; wht = ZERO; net = ZERO; }
+          else {
+            const r = whtRate ?? DEFAULT_WHT[market];
+            if (cmp(r, q(1)) >= 0) { warn(e.id, 'bad_value'); break; }
+            gross = div(net, sub(q(1), r)); wht = sub(gross, net); estimated = true;
+          }
+        } else { warn(e.id, 'missing_amount'); break; }
         const g = gross!, w = wht!, n = net!;
         let grossThb: Q | null = g, whtThb: Q | null = w, netThb: Q | null = n;
         if (market === 'US') {
@@ -246,15 +308,15 @@ export function computeLedger(events: StockEvent[], dailyRate: (date: DateStr) =
             grossThb = mul(g, rate.r); whtThb = mul(w, rate.r); netThb = mul(n, rate.r);
             if (rate.daily) { estimated = true; warn(e.id, 'rate_estimated'); }
           } else { grossThb = whtThb = netThb = null; warn(e.id, 'missing_rate'); }
-          if (!isZero(n)) lots.push({ sourceId: e.id, date: e.date, usdLeft: n, thbCostLeft: netThb, estimated: !rate || rate.daily || !!e.estimated });
+          if (cmp(n, ZERO) > 0) lots.push({ sourceId: e.id, date: e.date, usdLeft: n, thbCostLeft: netThb, estimated: !rate || rate.daily || !!e.estimated });
         }
         dividends.push({ eventId: e.id, date: e.date, market, symbol: e.symbol ?? '', gross: g, wht: w, net: n, grossThb, whtThb, netThb, estimated });
         break;
       }
 
       case 'split': {
-        const from = opt(e.ratioFrom), to = opt(e.ratioTo);
-        if (!from || !to || isZero(from)) break;
+        const from = pos(val(e, e.ratioFrom)), to = pos(val(e, e.ratioTo));
+        if (!from || !to) { warn(e.id, 'bad_split'); break; }
         const h = holdingOf(e);
         const k = div(to, from);
         h.shares = mul(h.shares, k);
@@ -263,8 +325,9 @@ export function computeLedger(events: StockEvent[], dailyRate: (date: DateStr) =
       }
 
       case 'free_share': {
+        const s = sharesOf(e);
+        if (!s) break;
         const h = holdingOf(e);
-        const s = nz(e.shares);
         h.shares = add(h.shares, s);
         h.freeShares = add(h.freeShares, s);
         break;
