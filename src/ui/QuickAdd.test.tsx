@@ -123,6 +123,37 @@ describe('QuickAdd', () => {
     expect(lastTx()).toMatchObject({ kind: 'extra_spend', walletId: 'w-e' });
   });
 
+  it('lets the user pick which savings wallet when several exist', async () => {
+    state.value = baseState({ wallets: [...baseState().wallets, { id: 'w-s2', name: 'ออม2', type: 'bank', role: 'savings', openingBalance: 0 }] });
+    const { getByLabelText, getByRole } = render(<QuickAdd />);
+    type(getByLabelText('ยอดเงิน (บาท)'), '50');
+    fireEvent.click(getByRole('button', { name: /ใช้เงินออม/ }));
+    const sel = getByLabelText('ใช้จากกระเป๋า') as HTMLSelectElement;
+    expect(sel.value).toBe('w-s');
+    fireEvent.change(sel, { target: { value: 'w-s2' } });
+    fireEvent.click(getByRole('button', { name: /เครื่องดื่ม/ }));
+    await waitFor(() => expect(saveTx).toHaveBeenCalled());
+    expect(lastTx()).toMatchObject({ kind: 'savings_spend', walletId: 'w-s2' });
+  });
+
+  it('defaults to the main extra wallet and lists only extra wallets', async () => {
+    state.value = baseState({ wallets: [...baseState().wallets, { id: 'w-e2', name: 'พิเศษ2', type: 'bank', role: 'extra', openingBalance: 0 }] });
+    const { getByLabelText, getByRole } = render(<QuickAdd />);
+    type(getByLabelText('ยอดเงิน (บาท)'), '80');
+    fireEvent.click(getByRole('button', { name: /ใช้รายได้พิเศษ/ }));
+    const sel = getByLabelText('ใช้จากกระเป๋า') as HTMLSelectElement;
+    expect(Array.from(sel.options).map((o) => o.value)).toEqual(['w-e', 'w-e2']);
+    fireEvent.click(getByRole('button', { name: /เครื่องดื่ม/ }));
+    await waitFor(() => expect(saveTx).toHaveBeenCalled());
+    expect(lastTx()).toMatchObject({ kind: 'extra_spend', walletId: 'w-e' });
+  });
+
+  it('shows no wallet picker with a single savings wallet', () => {
+    const { getByRole, queryByLabelText } = render(<QuickAdd />);
+    fireEvent.click(getByRole('button', { name: /ใช้เงินออม/ }));
+    expect(queryByLabelText('ใช้จากกระเป๋า')).toBeNull();
+  });
+
   it('resets expense mode when switching to income', async () => {
     const { getByLabelText, getByRole } = render(<QuickAdd />);
     fireEvent.click(getByRole('button', { name: /เพื่อนจ่ายแทน/ }));

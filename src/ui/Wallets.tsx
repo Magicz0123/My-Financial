@@ -1,9 +1,9 @@
 import { useRef, useState } from 'preact/hooks';
 import { formatBaht, parseBaht } from '../core/money';
 import { bkkDate } from '../core/time';
-import type { Wallet, WalletType } from '../core/types';
+import type { Wallet, WalletRole, WalletType } from '../core/types';
 import { makeAdjustment, walletBalance } from '../core/wallets';
-import { newId, save, saveTx, state } from '../data/store';
+import { newId, save, saveSetting, saveTx, state } from '../data/store';
 import { strings, t } from './strings';
 
 type Panel = { kind: 'reconcile' | 'topup' | 'edit'; id: string } | { kind: 'add' } | null;
@@ -17,6 +17,7 @@ export function Wallets() {
   const [toId, setToId] = useState('');
   const [name, setName] = useState('');
   const [wtype, setWtype] = useState<WalletType>('bank');
+  const [role, setRole] = useState<WalletRole>('normal');
   const [bank, setBank] = useState('');
   const [hints, setHints] = useState('');
   const [busy, setBusy] = useState(false);
@@ -31,7 +32,7 @@ export function Wallets() {
 
   const open = (p: Panel, init: { text?: string; w?: Wallet } = {}) => {
     setPanel(p); setMsg(''); setError(''); setText(init.text ?? '');
-    setName(init.w?.name ?? ''); setWtype(init.w?.type ?? 'bank'); setBank(init.w?.bank ?? ''); setHints(init.w?.accountHints ?? '');
+    setName(init.w?.name ?? ''); setWtype(init.w?.type ?? 'bank'); setRole(init.w?.role ?? 'normal'); setBank(init.w?.bank ?? ''); setHints(init.w?.accountHints ?? '');
     setToId(normals[0]?.id ?? '');
   };
 
@@ -65,16 +66,22 @@ export function Wallets() {
     });
   };
 
+  const isMain = (w: Wallet) => (w.role === 'savings' && s.settings.savingsWalletId === w.id) || (w.role === 'extra' && s.settings.extraWalletId === w.id);
+  const makeMain = (w: Wallet) => run(async () => {
+    await saveSetting(w.role === 'savings' ? 'savingsWalletId' : 'extraWalletId', w.id);
+  });
+
   const saveWallet = (existing?: Wallet) => {
     const n = name.trim();
     const opening = parseBaht(text, { allowZero: true });
     if (!n) { setMsg(t('walletBadName')); return; }
     if (opening === null) { setMsg(t('walletBadOpening')); return; }
+    if (existing && isMain(existing) && role !== existing.role) { setMsg(t('wlMainLock')); return; }
     setMsg('');
     return run(async () => {
       const row: Wallet = {
-        ...(existing ?? { id: newId(), role: 'normal' as const }),
-        name: n, type: wtype, openingBalance: opening,
+        ...(existing ?? { id: newId() }),
+        role, name: n, type: wtype, openingBalance: opening,
         bank: bank.trim() || undefined, accountHints: hints.trim() || undefined,
       };
       if (!row.bank) delete row.bank;
@@ -99,6 +106,11 @@ export function Wallets() {
       <label class="field">{t('wlType')}
         <select value={wtype} onChange={(e) => setWtype((e.currentTarget as HTMLSelectElement).value as WalletType)}>
           {(['cash', 'bank', 'ewallet'] as WalletType[]).map((k) => <option key={k} value={k}>{strings.wlTypes[k]}</option>)}
+        </select>
+      </label>
+      <label class="field">{t('walletRole')}
+        <select value={role} onChange={(e) => setRole((e.currentTarget as HTMLSelectElement).value as WalletRole)}>
+          {(['normal', 'savings', 'extra'] as WalletRole[]).map((k) => <option key={k} value={k}>{strings.wlRoles[k]}</option>)}
         </select>
       </label>
       {field(t('walletBank'), bank, setBank)}
@@ -129,6 +141,7 @@ export function Wallets() {
                 <span>
                   <strong>{w.name}</strong>
                   <span class="muted small"> · {strings.wlRoles[w.role]}{w.bank ? ` · ${w.bank}` : ''}{w.accountHints ? ` ${w.accountHints}` : ''}</span>
+                  {isMain(w) && <> <span class="chip">{t('wlMain')}</span></>}
                 </span>
                 <span class={bal < 0 ? 'amt-over' : ''}>{bal < 0 ? t('walletNegative', formatBaht(bal)) : formatBaht(bal)}</span>
               </div>
@@ -136,6 +149,7 @@ export function Wallets() {
                 <div class="qa-chips">
                   <button type="button" class="btn-quiet" onClick={() => open({ kind: 'reconcile', id: w.id })}>{t('walletReconcile')}</button>
                   {w.role === 'extra' && <button type="button" class="btn-quiet" onClick={() => open({ kind: 'topup', id: w.id })}>{t('walletTopup')}</button>}
+                  {(w.role === 'savings' || w.role === 'extra') && !isMain(w) && <button type="button" class="btn-quiet" disabled={busy} onClick={() => makeMain(w)}>{t('wlMakeMain')}</button>}
                   <button type="button" class="btn-quiet" onClick={() => open({ kind: 'edit', id: w.id }, { w, text: bahtText(w.openingBalance) })}>{t('walletEdit')}</button>
                 </div>
               )}

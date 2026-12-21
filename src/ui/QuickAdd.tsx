@@ -35,6 +35,7 @@ export function QuickAdd() {
   const [picked, setPicked] = useState<string[]>(() => orig?.splits?.map((x) => x.friendId) ?? []);
   const [custom, setCustom] = useState(() => !!orig?.splits?.length);
   const [customText, setCustomText] = useState<Record<string, string>>(() => Object.fromEntries((orig?.splits ?? []).map((x) => [x.friendId, bahtText(x.amount)])));
+  const [fundPick, setFundPick] = useState<string | null>(orig?.kind === 'savings_spend' || orig?.kind === 'extra_spend' ? orig.walletId ?? null : null);
   const [paidBy, setPaidBy] = useState<string | null>(orig?.friendId ?? null);
   const [newName, setNewName] = useState('');
   const [showAll, setShowAll] = useState(false);
@@ -42,7 +43,7 @@ export function QuickAdd() {
   const [error, setError] = useState('');
 
   const mode: Mode = tab === 'expense' ? modeState : 'normal';
-  const changeTab = (k: Tab) => { setTab(k); setMode('normal'); setPicked([]); setCustom(false); setCustomText({}); setPaidBy(null); setError(''); };
+  const changeTab = (k: Tab) => { setTab(k); setMode('normal'); setPicked([]); setCustom(false); setCustomText({}); setPaidBy(null); setFundPick(null); setError(''); };
 
   useEffect(() => { amountRef.current?.focus(); }, []);
 
@@ -87,8 +88,13 @@ export function QuickAdd() {
     } else splits = equalSplit(amount, picked);
   }
 
+  // เงินออม/รายได้พิเศษ: เลือกได้เมื่อมีหลายกระเป๋า ค่าเริ่มต้นคืออันหลัก
+  const fundRole = mode === 'savings' ? 'savings' : mode === 'extra' ? 'extra' : null;
+  const funds = fundRole ? wallets.filter((w) => w.role === fundRole) : [];
+  const mainFund = mode === 'savings' ? s.settings.savingsWalletId : s.settings.extraWalletId;
+  const fundId = fundPick && funds.some((w) => w.id === fundPick) ? fundPick : mainFund;
   const walletOf = (): string | undefined =>
-    mode === 'friend_paid' ? undefined : mode === 'savings' ? s.settings.savingsWalletId : mode === 'extra' ? s.settings.extraWalletId : walletId;
+    mode === 'friend_paid' ? undefined : fundRole ? fundId : walletId;
 
   let blocker = '';
   if (tab !== 'transfer' && amount === null) blocker = t('qaBadAmount');
@@ -198,6 +204,8 @@ export function QuickAdd() {
           <button type="button" class="chip" aria-pressed={mode === 'extra'} onClick={() => chooseMode('extra')}>{t('qaExtraSpend')}</button>
         </div>
       )}
+
+      {tab === 'expense' && funds.length > 1 && walletSelect('qa-fund', fundId, setFundPick, t('qaFromWallet'), funds)}
 
       {tab === 'expense' && (mode === 'split' || mode === 'friend_paid') && (
         <fieldset class="qa-panel">

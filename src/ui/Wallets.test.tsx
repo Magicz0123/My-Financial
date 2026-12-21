@@ -156,4 +156,76 @@ describe('Wallets', () => {
     // เงินสด 500 + กสิกร 1000; กระเป๋า archived (9.99) ไม่นับ
     expect(getByText(/ใช้ได้รวม/).textContent).toContain('฿1,500');
   });
+
+  describe('multiple savings / extra wallets', () => {
+    const multi = () => baseState({ wallets: [
+      ...baseState().wallets,
+      { id: 'w-s2', name: 'ออม2', type: 'bank', role: 'savings', openingBalance: 0 },
+      { id: 'w-e2', name: 'พิเศษ2', type: 'bank', role: 'extra', openingBalance: 0 },
+    ] });
+
+    it('adds a wallet with a chosen role', async () => {
+      const { getByText, getByLabelText } = render(<Wallets />);
+      fireEvent.click(getByText('เพิ่มกระเป๋า'));
+      type(getByLabelText('ชื่อกระเป๋า'), 'ออมใหม่');
+      type(getByLabelText('ยอดตั้งต้น (บาท)'), '0');
+      fireEvent.change(getByLabelText('หน้าที่'), { target: { value: 'savings' } });
+      fireEvent.click(getByText('บันทึกกระเป๋า'));
+      await waitFor(() => expect(state.value!.wallets.some((w) => w.name === 'ออมใหม่')).toBe(true));
+      expect(state.value!.wallets.find((w) => w.name === 'ออมใหม่')!.role).toBe('savings');
+      expect(state.value!.settings.savingsWalletId).toBe('w-s');
+    });
+
+    it('labels the main wallet and offers make-main on the others', async () => {
+      state.value = multi();
+      const { getAllByText, getByText } = render(<Wallets />);
+      expect(getAllByText('ปลายทางหลัก')).toHaveLength(2);
+      const btns = getAllByText('ตั้งเป็นปลายทางหลัก');
+      expect(btns).toHaveLength(2);
+      fireEvent.click(btns[0]);
+      await waitFor(() => expect(state.value!.settings.savingsWalletId).toBe('w-s2'));
+      expect(state.value!.settings.extraWalletId).toBe('w-e');
+      expect(getByText('พิเศษ2')).toBeTruthy();
+    });
+
+    it('does not offer make-main for normal wallets', () => {
+      const { queryAllByText } = render(<Wallets />);
+      expect(queryAllByText('ตั้งเป็นปลายทางหลัก')).toHaveLength(0);
+    });
+
+    it('blocks changing the role of the main savings wallet', async () => {
+      state.value = multi();
+      const { getAllByText, getByLabelText, getByText, findByText } = render(<Wallets />);
+      const row = getByText('ออม').closest('.wallet-row') as HTMLElement;
+      fireEvent.click(Array.from(row.querySelectorAll('button')).find((b) => b.textContent === 'แก้ไข')!);
+      fireEvent.change(getByLabelText('หน้าที่'), { target: { value: 'normal' } });
+      fireEvent.click(getByText('บันทึกกระเป๋า'));
+      await findByText('เลือกปลายทางหลักอันอื่นก่อนนะ');
+      expect(state.value!.wallets.find((w) => w.id === 'w-s')!.role).toBe('savings');
+      void getAllByText;
+    });
+
+    it('allows changing the role of a non-main savings wallet', async () => {
+      state.value = multi();
+      const { getByLabelText, getByText } = render(<Wallets />);
+      const row = getByText('ออม2').closest('.wallet-row') as HTMLElement;
+      fireEvent.click(Array.from(row.querySelectorAll('button')).find((b) => b.textContent === 'แก้ไข')!);
+      fireEvent.change(getByLabelText('หน้าที่'), { target: { value: 'normal' } });
+      fireEvent.click(getByText('บันทึกกระเป๋า'));
+      await waitFor(() => expect(state.value!.wallets.find((w) => w.id === 'w-s2')!.role).toBe('normal'));
+    });
+
+    it('topup is available on a non-main extra wallet', () => {
+      state.value = multi();
+      const { getByText } = render(<Wallets />);
+      const row = getByText('พิเศษ2').closest('.wallet-row') as HTMLElement;
+      expect(Array.from(row.querySelectorAll('button')).some((b) => b.textContent === 'โอนเข้างบสัปดาห์นี้')).toBe(true);
+    });
+
+    it('spendable total ignores all savings/extra wallets', () => {
+      state.value = multi();
+      const { getByText } = render(<Wallets />);
+      expect(getByText(/ใช้ได้รวม/).textContent).toContain('฿1,500');
+    });
+  });
 });
