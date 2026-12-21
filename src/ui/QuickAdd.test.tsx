@@ -114,6 +114,43 @@ describe('QuickAdd', () => {
     expect(lastTx()).toMatchObject({ kind: 'savings_spend', walletId: 'w-s' });
   });
 
+  it('uses extra wallet when spending extra income', async () => {
+    const { getByLabelText, getByRole } = render(<QuickAdd />);
+    type(getByLabelText('ยอดเงิน (บาท)'), '80');
+    fireEvent.click(getByRole('button', { name: /ใช้รายได้พิเศษ/ }));
+    fireEvent.click(getByRole('button', { name: /เครื่องดื่ม/ }));
+    await waitFor(() => expect(saveTx).toHaveBeenCalled());
+    expect(lastTx()).toMatchObject({ kind: 'extra_spend', walletId: 'w-e' });
+  });
+
+  it('resets expense mode when switching to income', async () => {
+    const { getByLabelText, getByRole } = render(<QuickAdd />);
+    fireEvent.click(getByRole('button', { name: /เพื่อนจ่ายแทน/ }));
+    fireEvent.click(getByRole('button', { name: 'รายรับ' }));
+    type(getByLabelText('ยอดเงิน (บาท)'), '500');
+    fireEvent.click(getByRole('button', { name: /เงินเดือน/ }));
+    await waitFor(() => expect(saveTx).toHaveBeenCalled());
+    expect(lastTx()).toMatchObject({ kind: 'income', walletId: 'w2' });
+  });
+
+  it('double tap saves only once', async () => {
+    const { getByLabelText, getByRole } = render(<QuickAdd />);
+    type(getByLabelText('ยอดเงิน (บาท)'), '45');
+    const b = getByRole('button', { name: /เครื่องดื่ม/ });
+    fireEvent.click(b); fireEvent.click(b);
+    await waitFor(() => expect(route.value).toBe('#/'));
+    expect(saveTx).toHaveBeenCalledTimes(1);
+  });
+
+  it('default wallet follows the most recently created tx', () => {
+    state.value = baseState({ txs: [
+      { id: 'a', date: '2026-12-20', kind: 'expense', amount: 1, walletId: 'w1', createdAt: '2026-12-20T02:00:00Z' },
+      { id: 'b', date: '2026-12-21', kind: 'expense', amount: 1, walletId: 'w2', createdAt: '2026-12-20T01:00:00Z' },
+    ] });
+    const { container } = render(<QuickAdd />);
+    expect((container.querySelector('#qa-wallet') as HTMLSelectElement).value).toBe('w1');
+  });
+
   it('saves income with incomeKind', async () => {
     const { getByLabelText, getByRole } = render(<QuickAdd />);
     fireEvent.click(getByRole('button', { name: 'รายรับ' }));

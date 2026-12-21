@@ -16,7 +16,8 @@ export function QuickAdd() {
   const s = state.value;
   const amountRef = useRef<HTMLInputElement>(null);
   const [tab, setTab] = useState<Tab>('expense');
-  const [mode, setMode] = useState<Mode>('normal');
+  const [modeState, setMode] = useState<Mode>('normal');
+  const busyRef = useRef(false);
   const [amountText, setAmountText] = useState('');
   const [date, setDate] = useState(() => bkkDate(new Date()));
   const [walletPick, setWalletPick] = useState<string | null>(null);
@@ -31,14 +32,18 @@ export function QuickAdd() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
+  const mode: Mode = tab === 'expense' ? modeState : 'normal';
+  const changeTab = (k: Tab) => { setTab(k); setMode('normal'); setPicked([]); setCustom(false); setCustomText({}); setPaidBy(null); setError(''); };
+
   useEffect(() => { amountRef.current?.focus(); }, []);
 
   const wallets = useMemo(() => (s?.wallets ?? []).filter((w) => !w.archived), [s]);
   const friends = useMemo(() => (s ? friendsByUsage(s) : []), [s]);
 
   const lastWallet = useMemo(() => {
-    const live = (s?.txs ?? []).filter((x) => !x.deleted && x.walletId && wallets.some((w) => w.id === x.walletId));
-    live.sort((a, b) => b.date.localeCompare(a.date) || b.createdAt.localeCompare(a.createdAt));
+    const usable = (id?: string) => wallets.some((w) => w.id === id && w.role === 'normal');
+    const live = (s?.txs ?? []).filter((x) => !x.deleted && usable(x.walletId));
+    live.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
     return live[0]?.walletId ?? wallets.find((w) => w.role === 'normal')?.id ?? wallets[0]?.id;
   }, [s, wallets]);
 
@@ -82,13 +87,16 @@ export function QuickAdd() {
   else if (tab !== 'transfer' && mode !== 'friend_paid' && !walletOf()) blocker = t('qaNoWallet');
 
   async function commit(tx: Omit<Tx, 'id' | 'createdAt'>) {
-    if (busy) return;
+    if (busyRef.current) return;
+    busyRef.current = true;
     setBusy(true); setError('');
     try {
       await saveTx({ ...tx, id: newId(), createdAt: new Date().toISOString() });
       navigate('#/');
     } catch {
       setError(t('qaErrSave')); setBusy(false);
+    } finally {
+      busyRef.current = false;
     }
   }
 
@@ -123,8 +131,12 @@ export function QuickAdd() {
     const name = newName.trim();
     if (!name) return;
     const id = newId();
-    await save('friends', { id, name, remindAfterDays: 3, remindEveryDays: 3 });
-    setNewName('');
+    try {
+      await save('friends', { id, name, remindAfterDays: 3, remindEveryDays: 3 });
+    } catch {
+      setError(t('qaErrAddFriend')); return;
+    }
+    setError(''); setNewName('');
     if (mode === 'friend_paid') setPaidBy(id); else setPicked((p) => [...p, id]);
   };
 
@@ -146,7 +158,7 @@ export function QuickAdd() {
 
       <div class="qa-tabs" role="group" aria-label={t('qaTabsLabel')}>
         {(['expense', 'income', 'transfer'] as Tab[]).map((k) => (
-          <button key={k} type="button" class="qa-tab" aria-pressed={tab === k} onClick={() => setTab(k)}>{strings.qaTabs[k]}</button>
+          <button key={k} type="button" class="qa-tab" aria-pressed={tab === k} onClick={() => changeTab(k)}>{strings.qaTabs[k]}</button>
         ))}
       </div>
 
