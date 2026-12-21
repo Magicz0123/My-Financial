@@ -1,0 +1,136 @@
+import 'fake-indexeddb/auto';
+import { cleanup, fireEvent, render, waitFor } from '@testing-library/preact';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { QuickAdd } from './QuickAdd';
+import * as store from '../data/store';
+import { state, discardLocal } from '../data/store';
+import { route } from './router';
+import type { AppState } from '../core/types';
+
+vi.mock('../data/store', async (orig) => {
+  const a: any = await orig();
+  return { ...a, saveTx: vi.fn(a.saveTx) };
+});
+
+const NOW = new Date('2026-12-21T05:00:00Z');
+
+function baseState(over: Partial<AppState> = {}): AppState {
+  return {
+    settings: { startDate: '2026-12-01', weeklyCeiling: 141200, expectedSalary: 3000000, savingsWalletId: 'w-s', extraWalletId: 'w-e' },
+    overrides: {},
+    wallets: [
+      { id: 'w1', name: 'เงินสด', type: 'cash', role: 'normal', openingBalance: 0 },
+      { id: 'w2', name: 'กสิกร', type: 'bank', role: 'normal', openingBalance: 0 },
+      { id: 'w-s', name: 'ออม', type: 'bank', role: 'savings', openingBalance: 0 },
+      { id: 'w-e', name: 'พิเศษ', type: 'bank', role: 'extra', openingBalance: 0 },
+    ],
+    categories: [
+      { id: 'c-food', name: 'อาหาร', emoji: '🍜', color: '#000', kind: 'expense' },
+      { id: 'c-drink', name: 'เครื่องดื่ม', parentId: 'c-food', emoji: '🧋', color: '#000', kind: 'expense' },
+      { id: 'c-meal', name: 'มื้อหลัก', parentId: 'c-food', emoji: '🍚', color: '#000', kind: 'expense' },
+    ],
+    txs: [{ id: 'old', date: '2026-12-20', kind: 'expense', amount: 1000, walletId: 'w2', categoryId: 'c-meal', createdAt: '2026-12-20T01:00:00Z' }],
+    friends: [{ id: 'f1', name: 'แนน', remindAfterDays: 3, remindEveryDays: 3 }, { id: 'f2', name: 'บอย', remindAfterDays: 3, remindEveryDays: 3 }],
+    bills: [], pending: [], ...over,
+  };
+}
+const saveTx = store.saveTx as unknown as ReturnType<typeof vi.fn>;
+const lastTx = () => saveTx.mock.calls[saveTx.mock.calls.length - 1][0];
+const type = (el: HTMLElement, v: string) => fireEvent.input(el, { target: { value: v } });
+
+beforeEach(async () => {
+  await discardLocal().catch(() => {});
+  { const raw: any = await (await import('idb')).openDB('fin'); await raw.clear('outbox'); raw.close(); }
+  await discardLocal();
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(NOW);
+  state.value = baseState();
+  route.value = '#/add';
+  saveTx.mockClear();
+});
+afterEach(() => { cleanup(); vi.useRealTimers(); });
+
+describe('QuickAdd', () => {
+  it('focuses the amount input with decimal keypad', () => {
+    const { getByLabelText } = render(<QuickAdd />);
+    const a = getByLabelText('ยอดเงิน (บาท)') as HTMLInputElement;
+    expect(a.getAttribute('inputmode')).toBe('decimal');
+    expect(document.activeElement).toBe(a);
+  });
+
+  it('saves an expense with amount + one category tap', async () => {
+    const { getByLabelText, getByRole } = render(<QuickAdd />);
+    type(getByLabelText('ยอดเงิน (บาท)'), '45');
+    fireEvent.click(getByRole('button', { name: /เครื่องดื่ม/ }));
+    await waitFor(() => expect(saveTx).toHaveBeenCalledTimes(1));
+    expect(lastTx()).toMatchObject({ kind: 'expense', amount: 4500, date: '2026-12-21', walletId: 'w2', categoryId: 'c-drink' });
+    await waitFor(() => expect(route.value).toBe('#/'));
+  });
+
+  it('orders categories by usage', () => {
+    const { getAllByTestId } = render(<QuickAdd />);
+    expect(getAllByTestId('cat')[0].textContent).toMatch(/มื้อหลัก/);
+  });
+
+  it('invalid amount disables categories', () => {
+    const { getByLabelText, getByRole } = render(<QuickAdd />);
+    type(getByLabelText('ยอดเงิน (บาท)'), 'abc');
+    const b = getByRole('button', { name: /เครื่องดื่ม/ }) as HTMLButtonElement;
+    expect(b.disabled).toBe(true);
+    fireEvent.click(b);
+    expect(saveTx).not.toHaveBeenCalled();
+  });
+
+  it('split with 2 friends saves splits', async () => {
+    const { getByLabelText, getByRole } = render(<QuickAdd />);
+    type(getByLabelText('ยอดเงิน (บาท)'), '600');
+    fireEvent.click(getByRole('button', { name: 'หาร' }));
+    fireEvent.click(getByRole('checkbox', { name: 'แนน' }));
+    fireEvent.click(getByRole('checkbox', { name: 'บอย' }));
+    fireEvent.click(getByRole('button', { name: /เครื่องดื่ม/ }));
+    await waitFor(() => expect(saveTx).toHaveBeenCalled());
+    expect(lastTx()).toMatchObject({ kind: 'expense', amount: 60000, splits: [{ friendId: 'f1', amount: 20000 }, { friendId: 'f2', amount: 20000 }] });
+  });
+
+  it('friend paid saves friend_paid without wallet', async () => {
+    const { getByLabelText, getByRole } = render(<QuickAdd />);
+    type(getByLabelText('ยอดเงิน (บาท)'), '120');
+    fireEvent.click(getByRole('button', { name: /เพื่อนจ่ายแทน/ }));
+    expect((getByRole('button', { name: /เครื่องดื่ม/ }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(getByRole('radio', { name: 'บอย' }));
+    fireEvent.click(getByRole('button', { name: /เครื่องดื่ม/ }));
+    await waitFor(() => expect(saveTx).toHaveBeenCalled());
+    const tx = lastTx();
+    expect(tx).toMatchObject({ kind: 'friend_paid', amount: 12000, friendId: 'f2', categoryId: 'c-drink' });
+    expect(tx.walletId).toBeUndefined();
+  });
+
+  it('uses savings wallet when spending savings', async () => {
+    const { getByLabelText, getByRole } = render(<QuickAdd />);
+    type(getByLabelText('ยอดเงิน (บาท)'), '50');
+    fireEvent.click(getByRole('button', { name: /ใช้เงินออม/ }));
+    fireEvent.click(getByRole('button', { name: /เครื่องดื่ม/ }));
+    await waitFor(() => expect(saveTx).toHaveBeenCalled());
+    expect(lastTx()).toMatchObject({ kind: 'savings_spend', walletId: 'w-s' });
+  });
+
+  it('saves income with incomeKind', async () => {
+    const { getByLabelText, getByRole } = render(<QuickAdd />);
+    fireEvent.click(getByRole('button', { name: 'รายรับ' }));
+    type(getByLabelText('ยอดเงิน (บาท)'), '15000');
+    fireEvent.click(getByRole('button', { name: /เงินเดือน/ }));
+    await waitFor(() => expect(saveTx).toHaveBeenCalled());
+    expect(lastTx()).toMatchObject({ kind: 'income', amount: 1500000, incomeKind: 'salary', walletId: 'w2' });
+  });
+
+  it('transfer with fee saves one transfer tx', async () => {
+    const { getByLabelText, getByRole } = render(<QuickAdd />);
+    fireEvent.click(getByRole('button', { name: 'โอนย้าย' }));
+    type(getByLabelText('ยอดเงิน (บาท)'), '1000');
+    fireEvent.change(getByLabelText('โอนไปที่'), { target: { value: 'w-s' } });
+    type(getByLabelText('ค่าธรรมเนียม (บาท ถ้ามี)'), '10');
+    fireEvent.click(getByRole('button', { name: 'บันทึก' }));
+    await waitFor(() => expect(saveTx).toHaveBeenCalledTimes(1));
+    expect(lastTx()).toMatchObject({ kind: 'transfer', amount: 100000, fee: 1000, walletId: 'w2', toWalletId: 'w-s' });
+  });
+});

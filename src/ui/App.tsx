@@ -2,6 +2,7 @@ import { useEffect } from 'preact/hooks';
 import { getConfig } from '../data/api';
 import { loadLocal, startAutoSync, sync } from '../data/store';
 import { Home } from './Home';
+import { QuickAdd } from './QuickAdd';
 import { route } from './router';
 import { t } from './strings';
 
@@ -13,6 +14,7 @@ export function App() {
   }, []);
 
   if (route.value === '#/' || route.value === '') return <Home />;
+  if (route.value === '#/add') return <QuickAdd />;
   return (
     <main class="page">
       <p class="muted">{t('comingSoon')}</p>
