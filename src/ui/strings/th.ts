@@ -370,6 +370,7 @@ export const th = {
   skRateDaily: 'เรทของวันนั้นจากชีต (ประมาณ — แก้ได้)',
   skRateFail: 'ดึงเรทของวันนั้นไม่ได้ — กรอกเองได้',
   skRateLoading: 'กำลังดึงเรทของวันนั้น…',
+  skRateUnsettled: (r: string) => `≈ ${r} · เรทของวันนั้นยังไม่ปิด — แสดงไว้ดูเฉย ๆ ระบบจะใช้เรทจริงเมื่อมี`,
   skTotalPaid: (s: string) => `รวมที่จ่ายจริง ≈ ${s}`,
   skNetReceived: (s: string) => `รับจริง ≈ ${s}`,
   siHintMissing: (names: string) => `ยังต้องกรอก: ${names}`,

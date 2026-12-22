@@ -21,12 +21,14 @@ vi.mock('../data/stocks', async (orig) => {
     }),
     uploadSlips: vi.fn(),
     fetchDailyRate: vi.fn(async () => null),
+    fetchDailyRates: vi.fn(async () => ({})),
   };
 });
 
 const confirmInbox = stocks.confirmInbox as unknown as ReturnType<typeof vi.fn>;
 const uploadSlips = stocks.uploadSlips as unknown as ReturnType<typeof vi.fn>;
 const fetchDailyRate = stocks.fetchDailyRate as unknown as ReturnType<typeof vi.fn>;
+const fetchDailyRates = stocks.fetchDailyRates as unknown as ReturnType<typeof vi.fn>;
 
 const buy = (over: Partial<StockEvent> = {}): Partial<StockEvent> => ({
   kind: 'buy', market: 'US', symbol: 'NASDAQ:AAPL', date: '2026-12-18', shares: '2', price: '200', amount: '400',
@@ -41,6 +43,7 @@ const type = (el: HTMLElement, v: string) => fireEvent.input(el, { target: { val
 beforeEach(() => {
   confirmInbox.mockClear(); uploadSlips.mockReset();
   fetchDailyRate.mockReset(); fetchDailyRate.mockImplementation(async () => null);
+  fetchDailyRates.mockReset(); fetchDailyRates.mockImplementation(async () => ({}));
   stocks.slipUploadInfo.value = {};
   (stocks.discardInbox as any).mockClear();
   stockEvents.value = [];
@@ -339,7 +342,7 @@ describe('StockInbox', () => {
   });
 
   it('entering a date on a US buy with an empty rate prefills that day\'s rate (daily + estimated when kept)', async () => {
-    fetchDailyRate.mockImplementation(async () => '34.567');
+    fetchDailyRate.mockImplementation(async () => ({ rate: '34.567', settled: true }));
     stockInbox.value = [item('a', buy({ date: undefined, orderRef: undefined }))];
     render(<StockInbox />);
     const s = within(section(1));
@@ -352,22 +355,53 @@ describe('StockInbox', () => {
     expect(confirmInbox.mock.calls[0][1]).toMatchObject({ rate: '34.567', rateSource: 'daily', estimated: true });
   });
 
-  it('a review card that opens with US kind, date and empty rate prefills that day\'s rate', async () => {
-    fetchDailyRate.mockImplementation(async () => '34.567');
-    stockInbox.value = [item('a', buy({ rate: undefined })), item('b', buy({ orderRef: 'R2', rate: '33' })), item('c', buy({ orderRef: 'R3', market: 'TH', symbol: 'PTT', rate: undefined }))];
+  it('review cards that open with US kind, date and empty rate are prefilled from ONE batched prices call', async () => {
+    fetchDailyRates.mockImplementation(async (dates: string[]) => Object.fromEntries(dates.map((d) => [d, d === '2026-12-18' ? { rate: '34.567', settled: true } : { rate: '35.1', settled: true }])));
+    stockInbox.value = [
+      item('a', buy({ rate: undefined })), item('b', buy({ orderRef: 'R2', rate: '33' })),
+      item('c', buy({ orderRef: 'R3', market: 'TH', symbol: 'PTT', rate: undefined })),
+      item('d', buy({ orderRef: 'R4', date: '2026-12-10' })), item('e', buy({ orderRef: 'R5', shares: '3' })),
+    ];
     render(<StockInbox />);
     const s = within(section(1));
     await waitFor(() => expect((s.getByLabelText('เรท (บาทต่อ 1 ดอลลาร์)') as HTMLInputElement).value).toBe('34.567'));
-    expect(fetchDailyRate).toHaveBeenCalledTimes(1); // เฉพาะใบ a: b มีเรทแล้ว, c เป็นหุ้นไทย
-    expect(fetchDailyRate).toHaveBeenCalledWith('2026-12-18');
+    await waitFor(() => expect((within(section(4)).getByLabelText('เรท (บาทต่อ 1 ดอลลาร์)') as HTMLInputElement).value).toBe('35.1'));
+    expect((within(section(5)).getByLabelText('เรท (บาทต่อ 1 ดอลลาร์)') as HTMLInputElement).value).toBe('34.567');
+    expect(fetchDailyRates).toHaveBeenCalledTimes(1); // ทุกใบในครั้งเดียว: b มีเรทแล้ว, c เป็นหุ้นไทย
+    expect(fetchDailyRate).not.toHaveBeenCalled();
+    expect([...new Set(fetchDailyRates.mock.calls[0][0] as string[])].sort()).toEqual(['2026-12-10', '2026-12-18']);
     s.getByText('เรทของวันนั้นจากชีต (ประมาณ — แก้ได้)');
     fireEvent.click(s.getByText('ยืนยันรายการนี้'));
     await waitFor(() => expect(confirmInbox).toHaveBeenCalledTimes(1));
     expect(confirmInbox.mock.calls[0][1]).toMatchObject({ rate: '34.567', rateSource: 'daily', estimated: true });
   });
 
+  it('an unsettled rate on a card is a hint only: confirm saves no rate', async () => {
+    fetchDailyRates.mockImplementation(async () => ({ '2026-12-18': { rate: '35.5', settled: false } }));
+    stockInbox.value = [item('a', buy({ rate: undefined }))];
+    render(<StockInbox />);
+    const s = within(section(1));
+    await s.findByText('≈ 35.5 · เรทของวันนั้นยังไม่ปิด — แสดงไว้ดูเฉย ๆ ระบบจะใช้เรทจริงเมื่อมี');
+    expect((s.getByLabelText('เรท (บาทต่อ 1 ดอลลาร์)') as HTMLInputElement).value).toBe('');
+    fireEvent.click(s.getByText('ยืนยันรายการนี้'));
+    await waitFor(() => expect(confirmInbox).toHaveBeenCalledTimes(1));
+    const saved = confirmInbox.mock.calls[0][1];
+    expect(saved.rate).toBeUndefined();
+    expect(saved.rateSource).toBeUndefined();
+    expect(saved.estimated).toBeUndefined();
+  });
+
+  it('dividend card: a typed slip rate with gross on the slip is not estimated, even if the draft said so', async () => {
+    stockInbox.value = [item('a', { kind: 'dividend', market: 'US', symbol: 'AAPL', date: '2026-12-01', gross: '10', net: '8.5', rate: '34.2', estimated: true })];
+    render(<StockInbox />);
+    fireEvent.click(within(section(1)).getByText('ยืนยันรายการนี้'));
+    await waitFor(() => expect(confirmInbox).toHaveBeenCalledTimes(1));
+    expect(confirmInbox.mock.calls[0][1]).toMatchObject({ rate: '34.2', rateSource: 'slip' });
+    expect(confirmInbox.mock.calls[0][1].estimated).toBeUndefined();
+  });
+
   it('typing an own rate over the prefilled one saves rateSource slip', async () => {
-    fetchDailyRate.mockImplementation(async () => '34.567');
+    fetchDailyRate.mockImplementation(async () => ({ rate: '34.567', settled: true }));
     stockInbox.value = [item('a', buy({ date: undefined }))];
     render(<StockInbox />);
     const s = within(section(1));

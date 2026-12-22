@@ -211,7 +211,7 @@ describe('StockEventForm', () => {
 
 
   it('US dividend: entering the date prefills that day\'s rate; kept -> daily + estimated', async () => {
-    fetchDailyRate.mockImplementation(async () => '35.01');
+    fetchDailyRate.mockImplementation(async () => ({ rate: '35.01', settled: true }));
     const { getByLabelText, getByText } = render(<StockEventForm />);
     pick(getByLabelText('ชนิด'), 'dividend');
     pick(getByLabelText('ตลาด'), 'US');
@@ -225,15 +225,67 @@ describe('StockEventForm', () => {
     expect(saveStockEvent.mock.calls[0][0]).toMatchObject({ kind: 'dividend', rate: '35.01', rateSource: 'daily', estimated: true });
   });
 
-  it('opening the edit form of a US buy with a date and no rate prefills that day\'s rate (daily + estimated)', async () => {
-    fetchDailyRate.mockImplementation(async () => '34.9');
+  it('opening the edit form of an existing event never prefills; changing the date does', async () => {
+    fetchDailyRate.mockImplementation(async () => ({ rate: '34.9', settled: true }));
     stockEvents.value = [...stockEvents.value, ev({ id: 'u0', kind: 'buy', market: 'US', symbol: 'AAPL', shares: '1', price: '100', date: '2026-12-15' })];
     const { getByLabelText, getByText } = render(<StockEventForm id="u0" />);
+    await Promise.resolve(); await Promise.resolve();
+    expect(fetchDailyRate).not.toHaveBeenCalled();
+    expect((getByLabelText('เรท (บาทต่อ 1 ดอลลาร์)') as HTMLInputElement).value).toBe('');
+    pick(getByLabelText('วันที่'), '2026-12-16');
     await waitFor(() => expect((getByLabelText('เรท (บาทต่อ 1 ดอลลาร์)') as HTMLInputElement).value).toBe('34.9'));
-    expect(fetchDailyRate).toHaveBeenCalledWith('2026-12-15');
+    expect(fetchDailyRate).toHaveBeenCalledWith('2026-12-16');
     fireEvent.click(getByText('บันทึก'));
     await waitFor(() => expect(saveStockEvent).toHaveBeenCalledTimes(1));
-    expect(saveStockEvent.mock.calls[0][0]).toMatchObject({ rate: '34.9', rateSource: 'daily', estimated: true });
+    expect(saveStockEvent.mock.calls[0][0]).toMatchObject({ rate: '34.9', rateSource: 'daily', estimated: true, date: '2026-12-16' });
+  });
+
+  it('a rate for a date that is not settled yet is only a hint: the field stays empty and no rate is saved', async () => {
+    fetchDailyRate.mockImplementation(async () => ({ rate: '35.5', settled: false }));
+    const { getByLabelText, getByText, findByText } = render(<StockEventForm />);
+    pick(getByLabelText('ชนิด'), 'buy');
+    pick(getByLabelText('ตลาด'), 'US');
+    set(getByLabelText('ชื่อหุ้น'), 'AAPL');
+    set(getByLabelText('จำนวนหุ้น'), '1');
+    set(getByLabelText('ราคาต่อหุ้น'), '100');
+    pick(getByLabelText('วันที่'), '2026-12-20');
+    await findByText('≈ 35.5 · เรทของวันนั้นยังไม่ปิด — แสดงไว้ดูเฉย ๆ ระบบจะใช้เรทจริงเมื่อมี');
+    expect((getByLabelText('เรท (บาทต่อ 1 ดอลลาร์)') as HTMLInputElement).value).toBe('');
+    fireEvent.click(getByText('บันทึก'));
+    await waitFor(() => expect(saveStockEvent).toHaveBeenCalledTimes(1));
+    const saved = saveStockEvent.mock.calls[0][0] as StockEvent;
+    expect(saved.rate).toBeUndefined();
+    expect(saved.rateSource).toBeUndefined();
+    expect(saved.estimated).toBeUndefined();
+  });
+
+  it('dividend edit: replacing a daily rate with a typed slip rate drops estimated when gross is on the slip', async () => {
+    stockEvents.value = [ev({ id: 'd1', kind: 'dividend', market: 'US', symbol: 'AAPL', gross: '10', net: '8.5', rate: '35', rateSource: 'daily', estimated: true })];
+    const { getByLabelText, getByText } = render(<StockEventForm id="d1" />);
+    set(getByLabelText('เรท (บาทต่อ 1 ดอลลาร์)'), '34.2');
+    fireEvent.click(getByText('บันทึก'));
+    await waitFor(() => expect(saveStockEvent).toHaveBeenCalledTimes(1));
+    const saved = saveStockEvent.mock.calls[0][0] as StockEvent;
+    expect(saved).toMatchObject({ rate: '34.2', rateSource: 'slip' });
+    expect(saved.estimated).toBeUndefined();
+    expect(stocks.ledger.value.dividends[0].estimated).toBe(false);
+  });
+
+  it('dividend edit: a slip rate keeps estimated when gross is back-computed from net', async () => {
+    stockEvents.value = [ev({ id: 'd2', kind: 'dividend', market: 'US', symbol: 'AAPL', net: '8.5', rate: '35', rateSource: 'daily', estimated: true })];
+    const { getByLabelText, getByText } = render(<StockEventForm id="d2" />);
+    set(getByLabelText('เรท (บาทต่อ 1 ดอลลาร์)'), '34.2');
+    fireEvent.click(getByText('บันทึก'));
+    await waitFor(() => expect(saveStockEvent).toHaveBeenCalledTimes(1));
+    expect(saveStockEvent.mock.calls[0][0]).toMatchObject({ rate: '34.2', rateSource: 'slip', estimated: true });
+  });
+
+  it('dividend edit: keeping the daily rate keeps estimated', async () => {
+    stockEvents.value = [ev({ id: 'd3', kind: 'dividend', market: 'US', symbol: 'AAPL', gross: '10', rate: '35', rateSource: 'daily', estimated: true })];
+    const { getByText } = render(<StockEventForm id="d3" />);
+    fireEvent.click(getByText('บันทึก'));
+    await waitFor(() => expect(saveStockEvent).toHaveBeenCalledTimes(1));
+    expect(saveStockEvent.mock.calls[0][0]).toMatchObject({ rate: '35', rateSource: 'daily', estimated: true });
   });
 
   it('opening the edit form with a slip rate, or a TH buy, does not fetch a rate', async () => {

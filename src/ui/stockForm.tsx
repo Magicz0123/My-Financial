@@ -1,5 +1,5 @@
 import type { Wallet } from '../core/types';
-import { fetchDailyRate } from '../data/stocks';
+import { fetchDailyRate, fetchDailyRates, type DayRate } from '../data/stocks';
 import { parseDec, q } from '../stocks/num';
 import { tradeView } from '../stocks/tradeView';
 import type { Q, StockEvent, StockEventKind } from '../stocks/types';
@@ -11,7 +11,8 @@ export type Form = Record<string, string>;
 /*
  * ช่องภายในของฟอร์ม (ขึ้นต้นด้วย _ ไม่บันทึก):
  * _rateDaily = เรทของวันนั้นจากชีตที่เติมให้ (ผู้ใช้ไม่แก้ → rateSource 'daily' + estimated),
- * _rateStatus = '' | 'loading' | 'ok' | 'fail'
+ * _rateHint = เรทของวันที่ยังไม่ปิด (แสดงดูอย่างเดียว ไม่บันทึก: ช่องเรทว่างไว้ให้ refreshPrices ดึงเรทจริงภายหลัง),
+ * _rateStatus = '' | 'loading' | 'ok' | 'unsettled' | 'fail'
  */
 
 export const KINDS: StockEventKind[] = ['buy', 'sell', 'dividend', 'fx_buy', 'fx_sell', 'deposit', 'withdraw', 'split', 'free_share'];
@@ -114,15 +115,35 @@ export function baseEvent(core: Core, f: Form, id: string, createdAt: string): R
       if (daily) event.estimated = true;
     }
   }
+  if (kind === 'dividend') {
+    if (dividendEstimated(event)) event.estimated = true; else delete event.estimated;
+  }
   if ((kind === 'buy' || kind === 'sell') && (f.feeCurrency === 'USD' || f.feeCurrency === 'THB')) event.feeCurrency = f.feeCurrency;
   if (kind === 'deposit' || kind === 'withdraw') event.walletId = f.walletId;
   return event;
+}
+
+/**
+ * ปันผลเป็น "ประมาณ" ด้วยเหตุผล 2 อย่างเท่านั้น: ยอดก่อนหักคิดย้อนจากยอดสุทธิ (มี net แต่ไม่มี gross และ wht — เหมือน ledger)
+ * หรือใช้เรทรายวัน. เรทที่พิมพ์จากสลิป + gross อยู่บนสลิป → ไม่ประมาณ
+ */
+export function dividendEstimated(e: Record<string, unknown>): boolean {
+  const backComputed = e.gross === undefined && e.net !== undefined && e.wht === undefined;
+  return backComputed || e.rateSource === 'daily';
 }
 
 const RATE_TRIGGERS = ['date', 'kind', 'market'];
 /** ควรเติมเรทของวันนั้นไหม: หุ้น US ชนิดที่มีช่องเรท มีวันที่จริง และช่องเรทยังว่าง */
 export function wantsDailyRate(f: Form): boolean {
   return isKind(f.kind) && US_RATE_KINDS.includes(f.kind) && f.market === 'US' && realDate(f.date) && (f.rate ?? '').trim() === '';
+}
+
+/** ใส่ผลเรทของวันนั้นลงฟอร์ม: เติมเฉพาะเมื่อวันที่ยังเป็นวันเดิมและช่องเรทยังว่าง; เรทที่ยังไม่ปิด → แสดงเป็นคำใบ้ ไม่ใส่ในช่อง */
+function applyDayRate(cur: Form, date: string, r: DayRate | null): Form {
+  if (cur.date !== date) return cur; // เปลี่ยนวันแล้ว: รอบใหม่จัดการเอง
+  if ((cur.rate ?? '').trim() !== '') return { ...cur, _rateStatus: '' };
+  if (!r) return { ...cur, _rateStatus: 'fail' };
+  return r.settled ? { ...cur, rate: r.rate, _rateDaily: r.rate, _rateStatus: 'ok' } : { ...cur, _rateHint: r.rate, _rateStatus: 'unsettled' };
 }
 
 /**
@@ -133,11 +154,18 @@ export function prefillDailyRate(k: string, next: Form, apply: (fn: (cur: Form) 
   if (!RATE_TRIGGERS.includes(k) || !wantsDailyRate(next)) return;
   const date = next.date;
   apply((cur) => ({ ...cur, _rateStatus: 'loading' }));
-  void fetchDailyRate(date).then((r) => apply((cur) => {
-    if (cur.date !== date) return cur; // เปลี่ยนวันแล้ว: รอบใหม่จัดการเอง
-    if ((cur.rate ?? '').trim() !== '') return { ...cur, _rateStatus: '' };
-    return r ? { ...cur, rate: r, _rateDaily: r, _rateStatus: 'ok' } : { ...cur, _rateStatus: 'fail' };
-  }));
+  void fetchDailyRate(date).then((r) => apply((cur) => applyDayRate(cur, date, r)), () => apply((cur) => applyDayRate(cur, date, null)));
+}
+
+/** เติมเรทให้หลายฟอร์มพร้อมกัน (การ์ดรอตรวจที่เพิ่งเปิด): ถามวันที่ที่ต้องใช้ทั้งหมดในการเรียกครั้งเดียว แล้วแจกผลให้แต่ละใบ */
+export function prefillDailyRates(targets: { form: Form; apply: (fn: (cur: Form) => Form) => void }[]): void {
+  const want = targets.filter((x) => wantsDailyRate(x.form));
+  if (want.length === 0) return;
+  for (const x of want) x.apply((cur) => ({ ...cur, _rateStatus: 'loading' }));
+  const done = (res: Record<string, DayRate | null>) => {
+    for (const x of want) { const date = x.form.date; x.apply((cur) => applyDayRate(cur, date, res[date] ?? null)); }
+  };
+  void fetchDailyRates(want.map((x) => x.form.date)).then(done, () => done({}));
 }
 
 const posQ = (v: string | undefined): Q | null => {
@@ -183,6 +211,7 @@ export function StockFields({ prefix, f, errors, setField, wallets }: FieldsProp
       {errors[k] && <span id={errId(k)} class="error small" role="alert">{errors[k]}</span>}
       {k === 'rate' && f._rateStatus === 'loading' && f.rate.trim() === '' && <span class="muted small" role="status">{t('skRateLoading')}</span>}
       {k === 'rate' && !!f._rateDaily && f.rate.trim() === f._rateDaily && <span class="muted small" role="status">{t('skRateDaily')}</span>}
+      {k === 'rate' && f._rateStatus === 'unsettled' && !!f._rateHint && f.rate.trim() === '' && <span class="muted small" role="status">{t('skRateUnsettled', f._rateHint)}</span>}
       {k === 'rate' && f._rateStatus === 'fail' && f.rate.trim() === '' && <span class="muted small" role="status">{t('skRateFail')}</span>}
     </div>
   );

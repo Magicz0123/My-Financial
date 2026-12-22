@@ -4,7 +4,7 @@ import { state, stockEvents } from '../data/store';
 import type { StockEvent } from '../stocks/types';
 import { navigate } from './router';
 import { t } from './strings';
-import { ALL_NUM, baseEvent, checkForm, prefillDailyRate, StockFields, US_RATE_KINDS, type Form } from './stockForm';
+import { ALL_NUM, baseEvent, checkForm, dividendEstimated, prefillDailyRate, StockFields, US_RATE_KINDS, type Form } from './stockForm';
 
 const nowIso = () => new Date().toISOString();
 const newId = () => `se-m-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
@@ -36,8 +36,9 @@ export function StockEventForm({ id }: { id?: string }) {
   const [error, setError] = useState('');
   const busyRef = useRef(false);
   const wallets = (state.value?.wallets ?? []).filter((w) => w.role === 'normal' && !w.archived);
-  // เปิดฟอร์มมาพร้อมชนิด US + วันที่ + เรทว่าง → เติมเรทของวันนั้นเลย (ไม่ต้องรอผู้ใช้แก้ช่อง)
-  useEffect(() => { prefillDailyRate('date', f, setF); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  // ฟอร์มใหม่ที่เปิดมาพร้อมชนิด US + วันที่ + เรทว่าง → เติมเรทของวันนั้นเลย
+  // แก้รายการเดิม: ไม่เติมตอนเปิด (เรทว่างอาจตั้งใจให้ใช้เรทรายวันที่ refreshPrices ดึงเอง) — เติมเมื่อผู้ใช้แก้ช่องเท่านั้น
+  useEffect(() => { if (!orig) prefillDailyRate('date', f, setF); }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (id && !orig) {
     return (
@@ -63,8 +64,9 @@ export function StockEventForm({ id }: { id?: string }) {
     const next: Record<string, unknown> = { ...base, ...baseEvent(core, f, eventId, created), createdAt: created };
     // หุ้น US: rateSource 'slip' เฉพาะเมื่อมีเรท; ล้างเรทแล้ว → ไม่มี rateSource (ใช้เรทรายวัน)
     if (US_RATE_KINDS.includes(core.kind) && next.rate === undefined) delete next.rateSource;
-    // ซื้อ/ขาย/หุ้นฟรี: "ประมาณ" มาจากเรทรายวันเท่านั้น (ปันผลอาจประมาณจากยอดสุทธิ จึงคงไว้)
-    if (core.kind !== 'dividend' && US_RATE_KINDS.includes(core.kind) && next.rateSource !== 'daily') delete next.estimated;
+    // "ประมาณ": ซื้อ/ขาย/หุ้นฟรี มาจากเรทรายวันเท่านั้น; ปันผล = คิดย้อนจากยอดสุทธิ หรือเรทรายวัน (ไม่คงค่าเดิมไว้เฉย ๆ)
+    if (core.kind === 'dividend') { if (dividendEstimated(next)) next.estimated = true; else delete next.estimated; }
+    else if (US_RATE_KINDS.includes(core.kind) && next.rateSource !== 'daily') delete next.estimated;
     return next as unknown as StockEvent;
   };
 

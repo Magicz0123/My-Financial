@@ -4,7 +4,7 @@ import type { Wallet } from '../core/types';
 import { getSlipPreview, state, stockInbox } from '../data/store';
 import type { InboxItem, StockEvent } from '../stocks/types';
 import { strings, t } from './strings';
-import { ALL_NUM, baseEvent, checkForm, FEES, label, prefillDailyRate, StockFields, US_RATE_KINDS, type Form } from './stockForm';
+import { ALL_NUM, baseEvent, checkForm, FEES, label, prefillDailyRate, prefillDailyRates, StockFields, US_RATE_KINDS, type Form } from './stockForm';
 
 /** ค่าตั้งต้นของฟอร์มจากร่างของ AI (ช่องที่ AI อ่านไม่ได้ = ว่าง) */
 function initialForm(it: InboxItem): Form {
@@ -36,7 +36,8 @@ function build(it: InboxItem, f: Form, wallets: Wallet[]): Built {
   }
   // เรทของหุ้น US มาจากช่องเรทในฟอร์มเท่านั้น (เติมจากร่าง AI ให้เห็นและแก้ได้): ไม่คัดลอกเรทที่ผู้ใช้ไม่เห็น
   if (draft.kind === kind) {
-    if (draft.estimated !== undefined && event.estimated === undefined) event.estimated = draft.estimated;
+    // ปันผล: baseEvent ตัดสิน "ประมาณ" จากเหตุผลจริงแล้ว (คิดย้อนจากยอดสุทธิ / เรทรายวัน) ไม่ใช้ค่าจากร่าง
+    if (kind !== 'dividend' && draft.estimated !== undefined && event.estimated === undefined) event.estimated = draft.estimated;
     if (draft.rateSource !== undefined && !US_RATE_KINDS.includes(kind)) event.rateSource = draft.rateSource;
   }
   const bad = Object.keys(errors).length > 0 || missing.length > 0;
@@ -119,13 +120,13 @@ export function StockInbox() {
   const analyses = items.map(analyze);
 
   // การ์ดที่เปิดมาพร้อมชนิด US + วันที่ + เรทว่าง → เติมเรทของวันนั้นเลย (ครั้งเดียวต่อใบ; หลังจากนั้นเติมตามที่ผู้ใช้แก้ช่อง)
+  // ทุกใบที่เพิ่งเปิดถามเรทรวมกันในการเรียกครั้งเดียว
   const opened = useRef(new Set<string>());
   useEffect(() => {
-    for (const it of items) {
-      if (opened.current.has(it.id)) continue;
-      opened.current.add(it.id);
-      prefillDailyRate('date', formOf(it), apply(it));
-    }
+    const fresh = items.filter((it) => !opened.current.has(it.id));
+    if (fresh.length === 0) return;
+    for (const it of fresh) opened.current.add(it.id);
+    prefillDailyRates(fresh.map((it) => ({ form: formOf(it), apply: apply(it) })));
   });
 
   async function guarded(fn: () => Promise<void>, errText: string) {
