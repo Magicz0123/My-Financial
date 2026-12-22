@@ -3,6 +3,7 @@ import { cleanup, fireEvent, render } from '@testing-library/preact';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { TaxYear } from './TaxYear';
 import { state, stockEvents } from '../data/store';
+import { costMethod } from '../data/stocks';
 import type { AppState } from '../core/types';
 import type { StockEvent } from '../stocks/types';
 
@@ -133,5 +134,27 @@ describe('TaxYear csv incomplete', () => {
     state.value = { ...base(), settings: { ...base().settings, deductionCaps: '{"rmf":1000000}' as any } };
     const { getByTestId } = render(<TaxYear />);
     expect(getByTestId('tax-ded-rmf').textContent).toContain('ยังไม่ได้ตั้งเพดาน');
+  });
+});
+
+describe('TaxYear cost method', () => {
+  afterEach(() => { costMethod.value = 'fifo'; });
+  const trades = () => [
+    ev({ id: 'b1', kind: 'buy', market: 'TH', symbol: 'PTT', shares: '100', price: '30', date: '2026-12-01', createdAt: '2026-12-01T01:00:00Z' }),
+    ev({ id: 'b2', kind: 'buy', market: 'TH', symbol: 'PTT', shares: '100', price: '40', date: '2026-12-02', createdAt: '2026-12-02T01:00:00Z' }),
+    ev({ id: 's1', kind: 'sell', market: 'TH', symbol: 'PTT', shares: '100', price: '50', date: '2026-12-03', createdAt: '2026-12-03T01:00:00Z' }),
+  ];
+  it('realized gains use the method chosen on the portfolio page, with a label', () => {
+    stockEvents.value = trades();
+    costMethod.value = 'fifo';
+    const a = render(<TaxYear />);
+    expect(a.getByTestId('tax-real-th').textContent).toContain('+฿2,000.00');
+    expect(a.getByTestId('tax-real-th').textContent).toContain('คิดแบบ FIFO');
+    a.unmount();
+    costMethod.value = 'avg';
+    const b = render(<TaxYear />);
+    expect(b.getByTestId('tax-real-th').textContent).toContain('+฿1,500.00');
+    expect(b.getByTestId('tax-real-th').textContent).toContain('คิดแบบต้นทุนเฉลี่ย');
+    expect(b.getByTestId('tax-real-us').textContent).toContain('คิดแบบต้นทุนเฉลี่ย');
   });
 });

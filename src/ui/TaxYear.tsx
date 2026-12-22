@@ -2,7 +2,7 @@ import { useEffect, useState } from 'preact/hooks';
 import { deductionsYear } from '../core/deductions';
 import { formatBaht } from '../core/money';
 import { bkkDate } from '../core/time';
-import { ledger, stockEvents } from '../data/stocks';
+import { costMethod, ledger, stockEvents } from '../data/stocks';
 import { state } from '../data/store';
 import { taxYear, type Remittance, type TaxYear as TaxYearData } from '../stocks/tax';
 import type { Q } from '../stocks/types';
@@ -97,7 +97,9 @@ export function TaxYear() {
   ].filter((y) => Number.isInteger(y)))].sort((a, b) => b - a);
 
   const m = month || undefined;
-  const ty: TaxYearData = taxYear(ledger.value, events, year, m);
+  const method = costMethod.value; // ตามสวิตช์ในหน้าพอร์ต
+  const ty: TaxYearData = taxYear(ledger.value, events, year, m, method);
+  const methodLabel = t(method === 'fifo' ? 'pfMethodNoteFifo' : 'pfMethodNoteAvg');
   const deds = deductionsYear(s?.txs ?? [], cats, s?.settings.deductionCaps ?? {}, year, m);
   const dateOf = (id: string) => { const e = events.find((x) => x.id === id); return e ? thaiShort(e.date) : id; };
   const heading = m ? t('tx2HeadMonth', strings.monthShort[m - 1], year) : t('tx2HeadYear', year);
@@ -141,9 +143,9 @@ export function TaxYear() {
         <Line label={t('tx2DivTH')} a={ty.dividendsTH.netThb} incomplete={ty.dividendsTH.incomplete} testId="tax-div-th"
           note={`${t('tx2Gross')} ${baht(ty.dividendsTH.grossThb)} · ${t('tx2Wht')} ${baht(ty.dividendsTH.whtThb)}`} />
         <RowList rows={divRows(ty.dividendsTH)} open={printing} />
-        <Line label={t('tx2RealUS')} a={ty.realizedUS.gainThb} incomplete={ty.realizedUS.incomplete} signed testId="tax-real-us" />
+        <Line label={t('tx2RealUS')} a={ty.realizedUS.gainThb} incomplete={ty.realizedUS.incomplete} signed note={methodLabel} testId="tax-real-us" />
         <RowList rows={realRows(ty.realizedUS)} open={printing} />
-        <Line label={t('tx2RealTH')} a={th.gainThb} incomplete={th.incomplete} signed note={t('tx2ThExempt')} testId="tax-real-th" />
+        <Line label={t('tx2RealTH')} a={th.gainThb} incomplete={th.incomplete} signed note={`${methodLabel} · ${t('tx2ThExempt')}`} testId="tax-real-th" />
         <RowList rows={realRows(th)} open={printing} />
         <Line label={t('tx2Free')} a={ty.freeSharesThb.total} incomplete={ty.freeSharesThb.incomplete} testId="tax-free" />
         <Line label={t('tx2Fx')} a={ty.fxGainThb.total} incomplete={ty.fxGainThb.incomplete} signed testId="tax-fx" />
