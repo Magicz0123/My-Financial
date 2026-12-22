@@ -421,8 +421,9 @@ describe('IndexedDB upgrade blocking', () => {
 });
 
 describe('live fix: slip previews', () => {
-  const b64 = (s: string) => Buffer.from(s).toString('base64');
-  const hex = async (s: string) => (await import('node:crypto')).createHash('sha256').update(s).digest('hex');
+  const b64 = (s: string) => btoa(s);
+  /** อิสระจากโค้ดแอพ: SHA-256 ของข้อความ ASCII เดิม (= ไบต์ที่ backend ถอดจาก base64) */
+  const hex = async (s: string) => Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s))), (b) => b.toString(16).padStart(2, '0')).join('');
 
   it('saves a local-only preview keyed by the SHA-256 of the exact bytes sent (= backend imageHash)', async () => {
     const resize = async (f: File) => ({ mime: 'image/jpeg', base64: b64('bytes-' + f.name) });
@@ -439,6 +440,12 @@ describe('live fix: slip previews', () => {
     expect(raw.version).toBe(3);
     expect(raw.objectStoreNames.contains('slip_previews')).toBe(true);
     raw.close();
+  });
+
+  it('slipHash matches the backend hexSha256_ of the decoded bytes (sha256 of "a")', async () => {
+    expect(await K.slipHash(btoa('a'))).toBe('ca978112ca1bbdcafac231b39a23dc4da786eff8147c4e72b9807785afee48bb');
+    const bin = String.fromCharCode(0, 255, 128, 10);
+    expect(await K.slipHash(btoa(bin))).toBe(Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', new Uint8Array([0, 255, 128, 10]))), (b) => b.toString(16).padStart(2, '0')).join(''));
   });
 
   it('a failing preview generator does not break the upload', async () => {
