@@ -3,7 +3,7 @@ import { cleanup, fireEvent, render, waitFor, within } from '@testing-library/pr
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { StockInbox } from './StockInbox';
 import * as stocks from '../data/stocks';
-import { state, stockEvents, stockInbox } from '../data/store';
+import { saveSlipPreview, state, stockEvents, stockInbox } from '../data/store';
 import type { InboxItem, StockEvent } from '../stocks/types';
 
 vi.mock('../data/stocks', async (orig) => {
@@ -20,11 +20,13 @@ vi.mock('../data/stocks', async (orig) => {
       store.stockInbox.value = store.stockInbox.value.map((x: InboxItem) => (x.id === id ? { ...x, status: 'discarded' } : x));
     }),
     uploadSlips: vi.fn(),
+    fetchDailyRate: vi.fn(async () => null),
   };
 });
 
 const confirmInbox = stocks.confirmInbox as unknown as ReturnType<typeof vi.fn>;
 const uploadSlips = stocks.uploadSlips as unknown as ReturnType<typeof vi.fn>;
+const fetchDailyRate = stocks.fetchDailyRate as unknown as ReturnType<typeof vi.fn>;
 
 const buy = (over: Partial<StockEvent> = {}): Partial<StockEvent> => ({
   kind: 'buy', market: 'US', symbol: 'NASDAQ:AAPL', date: '2026-12-18', shares: '2', price: '200', amount: '400',
@@ -38,6 +40,8 @@ const type = (el: HTMLElement, v: string) => fireEvent.input(el, { target: { val
 
 beforeEach(() => {
   confirmInbox.mockClear(); uploadSlips.mockReset();
+  fetchDailyRate.mockReset(); fetchDailyRate.mockImplementation(async () => null);
+  stocks.slipUploadInfo.value = {};
   (stocks.discardInbox as any).mockClear();
   stockEvents.value = [];
   stockInbox.value = [];
@@ -86,7 +90,7 @@ describe('StockInbox', () => {
     stockInbox.value = [item('a', buy())];
     render(<StockInbox />);
     const s = within(section(1));
-    type(s.getByLabelText('ราคา'), '12x');
+    type(s.getByLabelText('ราคาต่อหุ้น'), '12x');
     s.getByText('ตัวเลขไม่ถูกต้อง');
     expect((s.getByText('ยืนยันรายการนี้') as HTMLButtonElement).disabled).toBe(true);
   });
@@ -241,7 +245,7 @@ describe('StockInbox', () => {
     stockInbox.value = [item('a', buy())];
     render(<StockInbox />);
     const s = within(section(1));
-    const price = s.getByLabelText('ราคา');
+    const price = s.getByLabelText('ราคาต่อหุ้น');
     type(price, '12x');
     expect(price.getAttribute('aria-invalid')).toBe('true');
     const err = document.getElementById(price.getAttribute('aria-describedby')!)!;
@@ -292,4 +296,93 @@ describe('StockInbox', () => {
     expect(confirmInbox.mock.calls[0][1]).toMatchObject({ note: 'DCA เดือนนี้' });
   });
 
+
+  it('ai_failed shows the stored reason verbatim under the badge', () => {
+    stockInbox.value = [item('a', {}, ['ai_failed', 'ai_reason:http_403: Method doesn\'t allow unregistered callers'])];
+    const { getByText, queryByText } = render(<StockInbox />);
+    getByText('AI อ่านไม่สำเร็จ');
+    getByText("สาเหตุ: http_403: Method doesn't allow unregistered callers");
+    expect(queryByText(/ต้องตรวจเพิ่ม/)).toBeNull();
+  });
+
+  it('shows the slip picture for the matching imageHash, larger on tap, with file name and order', async () => {
+    await saveSlipPreview({ hash: 'hpic', dataUrl: 'data:image/jpeg;base64,AAAA', createdAt: 'now' });
+    stocks.slipUploadInfo.value = { hpic: { name: 'IMG_0003.PNG', index: 3, total: 12 } };
+    stockInbox.value = [{ ...item('pic', buy()), imageHash: 'hpic' }];
+    render(<StockInbox />);
+    const s = within(section(1));
+    const img = (await s.findByAltText('สลิป')) as HTMLImageElement;
+    expect(img.getAttribute('src')).toBe('data:image/jpeg;base64,AAAA');
+    s.getByText('สลิปที่ 3 จาก 12');
+    s.getByText('IMG_0003.PNG');
+    fireEvent.click(img);
+    const dlg = document.querySelector('[role="dialog"]') as HTMLElement;
+    expect(within(dlg).getByAltText('สลิป').getAttribute('src')).toBe('data:image/jpeg;base64,AAAA');
+    fireEvent.click(within(dlg).getByText('ปิด'));
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+  });
+
+  it('says there is no picture on this device when no preview exists', async () => {
+    stockInbox.value = [{ ...item('nopic', buy()), imageHash: 'h-unknown' }];
+    render(<StockInbox />);
+    await within(section(1)).findByText('ไม่มีรูปในเครื่องนี้');
+  });
+
+  it('reference number is optional: label says so and a buy without it confirms', async () => {
+    stockInbox.value = [item('a', buy({ orderRef: undefined }))];
+    render(<StockInbox />);
+    const s = within(section(1));
+    expect((s.getByLabelText('เลขอ้างอิง (ถ้ามี)') as HTMLInputElement).value).toBe('');
+    fireEvent.click(s.getByText('ยืนยันรายการนี้'));
+    await waitFor(() => expect(confirmInbox).toHaveBeenCalledTimes(1));
+    expect(confirmInbox.mock.calls[0][1].orderRef).toBeUndefined();
+  });
+
+  it('entering a date on a US buy with an empty rate prefills that day\'s rate (daily + estimated when kept)', async () => {
+    fetchDailyRate.mockImplementation(async () => '34.567');
+    stockInbox.value = [item('a', buy({ date: undefined, orderRef: undefined }))];
+    render(<StockInbox />);
+    const s = within(section(1));
+    fireEvent.change(s.getByLabelText('วันที่'), { target: { value: '2026-11-05' } });
+    await waitFor(() => expect((s.getByLabelText('เรท (บาทต่อ 1 ดอลลาร์)') as HTMLInputElement).value).toBe('34.567'));
+    expect(fetchDailyRate).toHaveBeenCalledWith('2026-11-05');
+    s.getByText('เรทของวันนั้นจากชีต (ประมาณ — แก้ได้)');
+    fireEvent.click(s.getByText('ยืนยันรายการนี้'));
+    await waitFor(() => expect(confirmInbox).toHaveBeenCalledTimes(1));
+    expect(confirmInbox.mock.calls[0][1]).toMatchObject({ rate: '34.567', rateSource: 'daily', estimated: true });
+  });
+
+  it('typing an own rate over the prefilled one saves rateSource slip', async () => {
+    fetchDailyRate.mockImplementation(async () => '34.567');
+    stockInbox.value = [item('a', buy({ date: undefined }))];
+    render(<StockInbox />);
+    const s = within(section(1));
+    fireEvent.change(s.getByLabelText('วันที่'), { target: { value: '2026-11-05' } });
+    const rate = s.getByLabelText('เรท (บาทต่อ 1 ดอลลาร์)') as HTMLInputElement;
+    await waitFor(() => expect(rate.value).toBe('34.567'));
+    type(rate, '34.60');
+    expect(s.queryByText('เรทของวันนั้นจากชีต (ประมาณ — แก้ได้)')).toBeNull();
+    fireEvent.click(s.getByText('ยืนยันรายการนี้'));
+    await waitFor(() => expect(confirmInbox).toHaveBeenCalledTimes(1));
+    expect(confirmInbox.mock.calls[0][1]).toMatchObject({ rate: '34.60', rateSource: 'slip' });
+    expect(confirmInbox.mock.calls[0][1].estimated).toBeUndefined();
+  });
+
+  it('a failed rate fetch says so and leaves the field empty; a filled rate is never replaced', async () => {
+    stockInbox.value = [item('a', buy({ date: undefined })), item('b', buy({ date: undefined, rate: '33', orderRef: 'R9' }))];
+    render(<StockInbox />);
+    const s = within(section(1));
+    fireEvent.change(s.getByLabelText('วันที่'), { target: { value: '2026-11-05' } });
+    await s.findByText('ดึงเรทของวันนั้นไม่ได้ — กรอกเองได้');
+    expect((s.getByLabelText('เรท (บาทต่อ 1 ดอลลาร์)') as HTMLInputElement).value).toBe('');
+    fetchDailyRate.mockClear();
+    fireEvent.change(within(section(2)).getByLabelText('วันที่'), { target: { value: '2026-11-05' } });
+    expect(fetchDailyRate).not.toHaveBeenCalled();
+  });
+
+  it('shows a live total paid line for a buy', () => {
+    stockInbox.value = [item('a', buy({ commission: '1', vat: '0.07' }))];
+    render(<StockInbox />);
+    within(section(1)).getByText('รวมที่จ่ายจริง ≈ 401.07 USD');
+  });
 });

@@ -124,6 +124,14 @@ select.chip, input.chip { padding-right: 10px; }
 .si-item { display: grid; gap: 10px; padding: 14px; background: var(--surface); border-radius: var(--r-row); }
 .si-item .field input, .si-item .field select { background: var(--bg, var(--surface)); }
 .si-badges { display: flex; flex-wrap: wrap; gap: 6px; }
+.pf-hist-trade { padding: 0 14px 10px; }
+.pf-hist-trade p { margin: 2px 0; }
+.si-reason { overflow-wrap: anywhere; }
+.si-slip { display: grid; gap: 4px; }
+.si-slip-thumb { justify-self: start; padding: 0; min-height: var(--tap); background: none; border: 1px solid var(--line); border-radius: var(--r-ctl); cursor: zoom-in; overflow: hidden; }
+.si-slip-thumb img { display: block; max-width: 140px; max-height: 220px; object-fit: contain; }
+.si-slip-overlay { position: fixed; inset: 0; z-index: 50; display: grid; grid-template-rows: 1fr auto; gap: 12px; padding: 16px; background: var(--bg); }
+.si-slip-overlay img { width: 100%; height: 100%; min-height: 0; object-fit: contain; }
 .badge { display: inline-block; padding: 4px 10px; font-size: 14px; color: var(--ink); border: 1px solid var(--line); border-radius: 999px; }
 .badge-warn { border-color: var(--warn); color: var(--warn); font-weight: 600; }
 .fieldwrap { display: grid; gap: 4px; }

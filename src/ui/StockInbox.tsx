@@ -1,10 +1,10 @@
-import { useRef, useState } from 'preact/hooks';
-import { confirmInbox, discardInbox, isDuplicate, SlipUploadError, uploadSlips } from '../data/stocks';
+import { useEffect, useRef, useState } from 'preact/hooks';
+import { confirmInbox, discardInbox, isDuplicate, slipUploadInfo, SlipUploadError, uploadSlips } from '../data/stocks';
 import type { Wallet } from '../core/types';
-import { state, stockInbox } from '../data/store';
+import { getSlipPreview, state, stockInbox } from '../data/store';
 import type { InboxItem, StockEvent } from '../stocks/types';
 import { strings, t } from './strings';
-import { ALL_NUM, baseEvent, checkForm, FEES, label, StockFields, US_RATE_KINDS, type Form } from './stockForm';
+import { ALL_NUM, baseEvent, checkForm, FEES, label, prefillDailyRate, StockFields, US_RATE_KINDS, type Form } from './stockForm';
 
 /** ค่าตั้งต้นของฟอร์มจากร่างของ AI (ช่องที่ AI อ่านไม่ได้ = ว่าง) */
 function initialForm(it: InboxItem): Form {
@@ -36,7 +36,7 @@ function build(it: InboxItem, f: Form, wallets: Wallet[]): Built {
   }
   // เรทของหุ้น US มาจากช่องเรทในฟอร์มเท่านั้น (เติมจากร่าง AI ให้เห็นและแก้ได้): ไม่คัดลอกเรทที่ผู้ใช้ไม่เห็น
   if (draft.kind === kind) {
-    if (draft.estimated !== undefined) event.estimated = draft.estimated;
+    if (draft.estimated !== undefined && event.estimated === undefined) event.estimated = draft.estimated;
     if (draft.rateSource !== undefined && !US_RATE_KINDS.includes(kind)) event.rateSource = draft.rateSource;
   }
   const bad = Object.keys(errors).length > 0 || missing.length > 0;
@@ -52,6 +52,43 @@ function warningText(code: string): string {
   return t('siWarnOther', code);
 }
 
+const AI_REASON = 'ai_reason:';
+
+/** รูปสลิปของรายการนี้ (เก็บในเครื่องตอนอัปโหลด คีย์ = imageHash) + ชื่อไฟล์/ลำดับถ้าอัปโหลดรอบนี้; แตะเพื่อดูใหญ่ */
+function SlipPicture({ hash }: { hash: string }) {
+  const [src, setSrc] = useState<string | null | undefined>(undefined);
+  const [open, setOpen] = useState(false);
+  const closeRef = useRef<HTMLButtonElement>(null);
+  const thumbRef = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    let live = true;
+    setSrc(undefined);
+    getSlipPreview(hash).then((p) => { if (live) setSrc(p?.dataUrl ?? null); }, () => { if (live) setSrc(null); });
+    return () => { live = false; };
+  }, [hash]);
+  useEffect(() => { if (open) closeRef.current?.focus(); }, [open]);
+  const close = () => { setOpen(false); thumbRef.current?.focus(); };
+  const info = slipUploadInfo.value[hash];
+  return (
+    <div class="si-slip">
+      {src && (
+        <button ref={thumbRef} type="button" class="si-slip-thumb" aria-label={t('siSlipOpen')} onClick={() => setOpen(true)}>
+          <img src={src} alt={t('siSlipAlt')} />
+        </button>
+      )}
+      {src === null && <p class="muted small">{t('siSlipNoPreview')}</p>}
+      {info && <p class="muted small"><span>{t('siSlipOrder', info.index, info.total)}</span> · <span>{info.name}</span></p>}
+      {open && src && (
+        <div class="si-slip-overlay" role="dialog" aria-modal="true" aria-label={t('siSlipDialog')}
+          onKeyDown={(e) => { if (e.key === 'Escape') close(); }}>
+          <img src={src} alt={t('siSlipAlt')} />
+          <button ref={closeRef} type="button" class="btn" onClick={close}>{t('siSlipClose')}</button>
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function StockInbox() {
   const items = stockInbox.value.filter((x) => x.status === 'review').sort((a, b) => a.createdAt.localeCompare(b.createdAt));
   const [forms, setForms] = useState<Record<string, Form>>({});
@@ -64,7 +101,11 @@ export function StockInbox() {
   const busyRef = useRef(false);
 
   const formOf = (it: InboxItem): Form => forms[it.id] ?? initialForm(it);
-  const setField = (it: InboxItem, k: string, v: string) => setForms((p) => ({ ...p, [it.id]: { ...(p[it.id] ?? initialForm(it)), [k]: v } }));
+  const apply = (it: InboxItem) => (fn: (cur: Form) => Form) => setForms((p) => ({ ...p, [it.id]: fn(p[it.id] ?? initialForm(it)) }));
+  const setField = (it: InboxItem, k: string, v: string) => {
+    apply(it)((cur) => ({ ...cur, [k]: v }));
+    prefillDailyRate(k, { ...formOf(it), [k]: v }, apply(it));
+  };
   const wallets = (state.value?.wallets ?? []).filter((w) => w.role === 'normal' && !w.archived);
 
   const analyze = (it: InboxItem) => {
@@ -150,6 +191,7 @@ export function StockInbox() {
           const draft = it.draft;
           const feeUnread = it.warnings.includes('fee_unread');
           const aiFailed = it.warnings.includes('ai_failed');
+          const aiReason = it.warnings.find((w) => w.startsWith(AI_REASON))?.slice(AI_REASON.length);
           return (
             <section key={it.id} class="si-item" aria-label={t('siItem', i + 1)}>
               <h2 class="section-title">{t('siItem', i + 1)}</h2>
@@ -160,7 +202,9 @@ export function StockInbox() {
                 {aiFailed && <span class="badge badge-warn">{t('siBadgeAiFailed')}</span>}
                 {dup && <span class="badge badge-warn">{t('siBadgeDup', dup.date)}</span>}
               </div>
-              {it.warnings.filter((w) => w !== 'fee_unread' && w !== 'ai_failed').map((w) => <p key={w} class="muted small">{warningText(w)}</p>)}
+              {aiFailed && aiReason && <p class="muted small si-reason">{t('siAiReason', aiReason)}</p>}
+              <SlipPicture hash={it.imageHash} />
+              {it.warnings.filter((w) => w !== 'fee_unread' && w !== 'ai_failed' && !w.startsWith(AI_REASON)).map((w) => <p key={w} class="muted small">{warningText(w)}</p>)}
               {aiFailed && <p class="muted small">{t('siHintAi')}</p>}
               {feeUnread && <p class="muted small">{t('siHintFee')}</p>}
 
