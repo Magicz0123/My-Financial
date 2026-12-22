@@ -6,7 +6,7 @@ import { isPriceStale } from '../stocks/staleness';
 import { add, isZero, mul, q } from '../stocks/num';
 import type { LotRow, Part, PortfolioRow } from '../stocks/portfolio';
 import { tradeView } from '../stocks/tradeView';
-import { portfolioXirr, type XirrResult } from '../stocks/xirr';
+import { portfolioXirr, xirrEndValue, type XirrResult } from '../stocks/xirr';
 import type { Q, StockEvent } from '../stocks/types';
 import { strings, t } from './strings';
 import { label, NUM } from './stockForm';
@@ -52,15 +52,17 @@ function MethodSwitch() {
 }
 const methodNote = (m: CostMethod) => t(m === 'fifo' ? 'pfMethodNoteFifo' : 'pfMethodNoteAvg');
 
+const XIRR_WHY = { short: 'pfXirrShort', no_flows: 'pfXirrNone', no_solution: 'pfXirrNone', no_rate: 'pfXirrNoRate', too_much_estimated: 'pfXirrTooEstimated' } as const;
 /** ร้อยละต่อปีของ XIRR (อัตรา float สำหรับแสดงเท่านั้น) ผ่าน signedPct เหมือนตัวเลขอื่น */
 function XirrLine({ x }: { x: XirrResult }) {
   return (
     <p class="small" data-testid="pf-xirr">
       {t('pfXirr')}{' '}
       {x.rate === null
-        ? <span>— <span class="muted">{t(x.reason === 'short' ? 'pfXirrShort' : 'pfXirrNone')}</span></span>
+        ? <span>— <span class="muted">{t(XIRR_WHY[x.reason ?? 'no_solution'])}</span></span>
         : <strong>{signedPct(q(x.rate.toFixed(10)))}</strong>}
       {x.rate !== null && x.estimated && <span class="badge badge-warn">{t('pfXirrEstimated')}</span>}
+      {x.rate !== null && x.atCost && <span class="muted"> {t('pfXirrAtCost')}</span>}
     </p>
   );
 }
@@ -308,8 +310,8 @@ export function Portfolio() {
   const missingPrice = [...p.stale, ...(noRate ? ['USD/THB'] : [])];
   const incomplete = tot.incomplete || missingPrice.length > 0 || p.incompleteCost.length > 0;
   const warns = ledger.value.warnings;
-  const xirr = portfolioXirr(events, ledger.value, dailyRate,
-    { valueThb: tot.valueThb, incomplete: p.th.incomplete || p.us.incomplete || p.usdCash.incomplete }, bkkDate(now));
+  const nowRate = fx ? posRate(fx.now) : null; // เรทปัจจุบัน หรือเรทปิดล่าสุดแทน
+  const xirr = portfolioXirr(events, ledger.value, dailyRate, xirrEndValue(ledger.value, p.rows, nowRate, !!fx?.estimated), bkkDate(now));
   const staleHeld = p.rows.some((r) => { const pp = prices.value[r.symbol]; return !!pp && isPriceStale(pp.at, now); });
 
   return (
@@ -351,6 +353,7 @@ export function Portfolio() {
               {!isZero(tot.realizedFromFxThb) && <><br /><span class="muted">{t('pfRealizedSplit', signedBaht(tot.realizedFromPriceThb), signedBaht(tot.realizedFromFxThb))}</span></>}
             </p>
             <p class="small" data-testid="pf-unrealized">{t('pfUnrealized')} <Fig a={tot.unrealizedThb} text={signedBaht(tot.unrealizedThb)} /></p>
+            <p class="small muted" data-testid="pf-total-explain">{t('pfTotalExplain')}</p>
             <XirrLine x={xirr} />
             <p class="small muted">{t('pfExactHint')}</p>
           </section>

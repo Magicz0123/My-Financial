@@ -352,6 +352,20 @@ describe('Portfolio cost method (FIFO lots / Dime average)', () => {
     expect(sellBox()).toContain('กำไร +฿1,170.00');
   });
 
+  it('XIRR: an unpriced holding counts at cost, marked ประมาณ with a note; explains how the total is made', () => {
+    stockEvents.value = [
+      ev({ id: 'f1', kind: 'fx_buy', thb: '35000', usd: '1000', rate: '35', date: '2026-01-10', createdAt: '2026-01-10T01:00:00Z' }),
+      ev({ id: 'p1', kind: 'buy', market: 'TH', symbol: 'PTT', shares: '100', price: '30', date: '2026-01-10', createdAt: '2026-01-10T02:00:00Z' }),
+    ];
+    stocks.usdThb.value = { now: '36', at: '2026-12-21T03:05:00Z' };
+    const { getByTestId } = render(<Portfolio />);
+    const x = getByTestId('pf-xirr').textContent!;
+    expect(x).toMatch(/[+−]\d+\.\d\d%/);
+    expect(x).toContain('ประมาณ');
+    expect(x).toContain('หุ้นที่ยังไม่มีราคาคิดที่ราคาทุน');
+    expect(getByTestId('pf-total-explain').textContent).toContain('ปันผล');
+  });
+
   it('XIRR: a rate after 30 days of history, a dash before', () => {
     stockEvents.value = lotEvents();
     setPrices();
