@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { computeLedger } from './ledger';
-import { portfolioFlows, portfolioXirr, xirr } from './xirr';
+import { portfolioFlows, portfolioXirr, xirr, xirrEndValue } from './xirr';
+import { portfolioSummary } from './portfolio';
 import type { StockEvent } from './types';
 import { q } from './num';
 
@@ -67,17 +68,73 @@ describe('portfolioXirr', () => {
   const events = [ev({ kind: 'fx_buy', date: '2025-01-01', usd: '100', thb: '1000', rate: '10', rateSource: 'slip' })];
   const l = computeLedger(events, noRate);
   it('terminal value = portfolio value today', () => {
-    const r = portfolioXirr(events, l, noRate, { valueThb: q(1100), incomplete: false }, '2026-01-01');
+    const r = portfolioXirr(events, l, noRate, { valueThb: q(1100), estimated: false, atCost: false }, '2026-01-01');
     expect(r.rate).toBeCloseTo(0.1, 8);
     expect(r.estimated).toBe(false);
   });
-  it('incomplete value → estimated', () => {
-    expect(portfolioXirr(events, l, noRate, { valueThb: q(1100), incomplete: true }, '2026-01-01').estimated).toBe(true);
+  it('an estimated end value → estimated', () => {
+    expect(portfolioXirr(events, l, noRate, { valueThb: q(1100), estimated: true, atCost: false }, '2026-01-01').estimated).toBe(true);
   });
   it('"—" cases: under 30 days of history, no flows, no solution', () => {
-    expect(portfolioXirr(events, l, noRate, { valueThb: q(1100), incomplete: false }, '2025-01-30')).toMatchObject({ rate: null, reason: 'short' });
-    expect(portfolioXirr(events, l, noRate, { valueThb: q(1100), incomplete: false }, '2025-01-31').rate).not.toBeNull();
-    expect(portfolioXirr([], computeLedger([], noRate), noRate, { valueThb: q(0), incomplete: false }, '2026-01-01')).toMatchObject({ rate: null, reason: 'no_flows' });
-    expect(portfolioXirr(events, l, noRate, { valueThb: q(0), incomplete: false }, '2026-01-01')).toMatchObject({ rate: null, reason: 'no_solution' });
+    expect(portfolioXirr(events, l, noRate, { valueThb: q(1100), estimated: false, atCost: false }, '2025-01-30')).toMatchObject({ rate: null, reason: 'short' });
+    expect(portfolioXirr(events, l, noRate, { valueThb: q(1100), estimated: false, atCost: false }, '2025-01-31').rate).not.toBeNull();
+    expect(portfolioXirr([], computeLedger([], noRate), noRate, { valueThb: q(0), estimated: false, atCost: false }, '2026-01-01')).toMatchObject({ rate: null, reason: 'no_flows' });
+    expect(portfolioXirr(events, l, noRate, { valueThb: q(0), estimated: false, atCost: false }, '2026-01-01')).toMatchObject({ rate: null, reason: 'no_solution' });
+  });
+});
+
+describe('xirrEndValue', () => {
+  const TH = { market: 'TH' as const, symbol: 'XYZ' };
+  const at = '2026-01-01T03:00:00Z';
+  it('reviewer example: ฿100k unpriced TH stock + ฿100k into USD now ฿110k, a year ago → ≈ +5% in both views', () => {
+    const events = [
+      ev({ kind: 'buy', ...TH, date: '2025-01-01', shares: '1000', price: '100' }),
+      ev({ kind: 'fx_buy', date: '2025-01-01', usd: '1000', thb: '100000', rate: '100', rateSource: 'slip' }),
+    ];
+    const l = computeLedger(events, noRate);
+    for (const method of ['fifo', 'avg'] as const) {
+      const p = portfolioSummary(l, {}, '110', { method });
+      const end = xirrEndValue(l, p.rows, q(110), false);
+      expect(end).toMatchObject({ valueThb: q(210000), estimated: true, atCost: true });
+      const r = portfolioXirr(events, l, noRate, end, '2026-01-01');
+      expect(r.rate).toBeCloseTo(0.05, 6);
+      expect(r).toMatchObject({ estimated: true, atCost: true });
+    }
+  });
+  it('a priced holding counts at full value even when its THB cost is incomplete; same XIRR under fifo and avg', () => {
+    const events = [
+      ev({ kind: 'buy', ...AAPL, date: '2025-01-01', shares: '1', price: '100' }), // no USD lot, no rate → cost incomplete
+      ev({ kind: 'fx_buy', date: '2025-01-02', usd: '200', thb: '6600', rate: '33', rateSource: 'slip' }),
+      ev({ kind: 'buy', ...AAPL, date: '2025-02-01', shares: '1', price: '100' }),
+      ev({ kind: 'sell', ...AAPL, date: '2025-06-01', shares: '1', price: '120', rate: '34', rateSource: 'slip' }),
+    ];
+    const l = computeLedger(events, noRate);
+    const px = { AAPL: { price: '150', at } };
+    const ends = (['fifo', 'avg'] as const).map(m => xirrEndValue(l, portfolioSummary(l, px, '35', { method: m }).rows, q(35), false));
+    // AAPL 1 × 150 × 35 = 5250; USD left 100 + 120 = 220 × 35 = 7700
+    expect(ends[0].valueThb).toEqual(q(12950));
+    expect(ends[1]).toEqual(ends[0]);
+    const rs = ends.map(e => portfolioXirr(events, l, noRate, e, '2026-01-01').rate);
+    expect(rs[0]).toBe(rs[1]);
+  });
+  it('USD held with no rate at all → "—"; a fallback rate → estimated', () => {
+    const events = [ev({ kind: 'fx_buy', date: '2025-01-01', usd: '100', thb: '3300', rate: '33', rateSource: 'slip' })];
+    const l = computeLedger(events, noRate);
+    const none = xirrEndValue(l, portfolioSummary(l, {}, null).rows, null, false);
+    expect(none).toMatchObject({ valueThb: null, reason: 'no_rate' });
+    expect(portfolioXirr(events, l, noRate, none, '2026-01-01')).toMatchObject({ rate: null, reason: 'no_rate' });
+    expect(xirrEndValue(l, portfolioSummary(l, {}, '34', { rateEstimated: true }).rows, q(34), true)).toMatchObject({ valueThb: q(3400), estimated: true, atCost: false });
+  });
+  it('stand-ins over half of the end value → "—"; unpriced holding with unknown cost is skipped (estimated)', () => {
+    const events = [
+      ev({ kind: 'buy', ...TH, date: '2025-01-01', shares: '1000', price: '100' }),
+      ev({ kind: 'fx_buy', date: '2025-01-01', usd: '100', thb: '3300', rate: '33', rateSource: 'slip' }),
+    ];
+    const l = computeLedger(events, noRate);
+    const end = xirrEndValue(l, portfolioSummary(l, {}, '34').rows, q(34), false);
+    expect(end).toMatchObject({ valueThb: null, reason: 'too_much_estimated' });
+    const u = [ev({ kind: 'buy', ...AAPL, date: '2025-01-01', shares: '1', price: '100' }), ev({ kind: 'fx_buy', date: '2025-01-02', usd: '50', thb: '1700', rate: '34', rateSource: 'slip' })];
+    const lu = computeLedger(u, noRate);
+    expect(xirrEndValue(lu, portfolioSummary(lu, {}, '34').rows, q(34), false)).toMatchObject({ valueThb: q(1700), estimated: true, atCost: false });
   });
 });

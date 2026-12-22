@@ -2,7 +2,8 @@ import type { DateStr } from '../core/types';
 import type { Dec, Q, StockEvent } from './types';
 import type { Ledger } from './ledger';
 import { marketOf } from './ledger';
-import { fmtQ, mul, q } from './num';
+import type { PortfolioRow } from './portfolio';
+import { add, cmp, fmtQ, isZero, mul, q } from './num';
 import { tradeView } from './tradeView';
 
 /**
@@ -15,9 +16,37 @@ export interface Flow { date: DateStr; amount: Q }
 export interface XirrResult {
   /** Annual rate (0.1 = 10%); null = show "—". */
   rate: number | null;
-  /** Some input was unknown (portfolio value incomplete or a flow without a THB amount): label the rate "ประมาณ". */
+  /** Some input was a stand-in or unknown (end value estimated or a flow without a THB amount): label the rate "ประมาณ". */
   estimated: boolean;
-  reason?: 'short' | 'no_flows' | 'no_solution';
+  /** Some unpriced holding was counted at its THB cost (0% assumed). */
+  atCost: boolean;
+  reason?: 'short' | 'no_flows' | 'no_solution' | EndValue['reason'];
+}
+/**
+ * End value for XIRR, independent of cost status and cost method.
+ * valueThb null = cannot be valued ("—"): USD held with no rate at all, or stand-ins over half of the value.
+ */
+export interface EndValue { valueThb: Q | null; estimated: boolean; atCost: boolean; reason?: 'no_rate' | 'too_much_estimated' }
+
+/**
+ * Every priced holding at its value (whatever its cost status), USD cash at the current (or fallback) rate whatever its
+ * THB cost, each unpriced holding at its known average THB cost (0% assumed; unknown cost → skipped).
+ * rows = portfolioSummary rows valued with the same usdThbNow (row values do not depend on the method).
+ */
+export function xirrEndValue(ledger: Ledger, rows: PortfolioRow[], usdThbNow: Q | null, rateEstimated: boolean): EndValue {
+  const usdHeld = ledger.holdings.some(h => h.market === 'US') || ledger.usdLots.some(l => !isZero(l.usdLeft));
+  if (usdHeld && usdThbNow === null) return { valueThb: null, estimated: true, atCost: false, reason: 'no_rate' };
+  let value = q(0), standIn = q(0), atCost = false, skipped = false;
+  for (const h of ledger.holdings) {
+    const row = rows.find(r => r.market === h.market && r.symbol === h.symbol);
+    if (row?.valueThb !== undefined) { value = add(value, row.valueThb); continue; }
+    if (h.costThbIncomplete) { skipped = true; continue; }
+    value = add(value, h.costThb); standIn = add(standIn, h.costThb); atCost = true;
+  }
+  if (usdThbNow) for (const l of ledger.usdLots) value = add(value, mul(l.usdLeft, usdThbNow));
+  const estimated = atCost || skipped || (usdHeld && rateEstimated);
+  if (cmp(mul(standIn, q(2)), value) > 0) return { valueThb: null, estimated, atCost, reason: 'too_much_estimated' };
+  return { valueThb: value, estimated, atCost };
 }
 
 const MIN_DAYS = 30;
@@ -89,16 +118,18 @@ export function portfolioFlows(events: StockEvent[], ledger: Ledger, dailyRate: 
   return { flows: flows.map(({ date, amount }) => ({ date, amount })), unknown };
 }
 
-/** XIRR with the portfolio value today as the final inflow. "—" when under 30 days of history, no flows, or no solution. */
+/** XIRR with the end value (xirrEndValue) today as the final inflow. "—" when under 30 days of history, no flows, no end value, or no solution. */
 export function portfolioXirr(
   events: StockEvent[], ledger: Ledger, dailyRate: (date: DateStr) => Dec | null,
-  value: { valueThb: Q; incomplete: boolean }, today: DateStr,
+  end: EndValue, today: DateStr,
 ): XirrResult {
   const { flows, unknown } = portfolioFlows(events, ledger, dailyRate);
-  const estimated = unknown || value.incomplete;
-  if (flows.length === 0) return { rate: null, estimated, reason: 'no_flows' };
-  if (dayNo(today) - dayNo(flows[0].date) < MIN_DAYS) return { rate: null, estimated, reason: 'short' };
+  const estimated = unknown || end.estimated;
+  const atCost = end.atCost;
+  if (flows.length === 0) return { rate: null, estimated, atCost, reason: 'no_flows' };
+  if (dayNo(today) - dayNo(flows[0].date) < MIN_DAYS) return { rate: null, estimated, atCost, reason: 'short' };
+  if (end.valueThb === null) return { rate: null, estimated, atCost, reason: end.reason };
   const num = (a: Q) => Number(fmtQ(a, 6));
-  const rate = xirr([...flows.map(f => ({ date: f.date, amount: num(f.amount) })), { date: today, amount: num(value.valueThb) }]);
-  return rate === null ? { rate: null, estimated, reason: 'no_solution' } : { rate, estimated };
+  const rate = xirr([...flows.map(f => ({ date: f.date, amount: num(f.amount) })), { date: today, amount: num(end.valueThb) }]);
+  return rate === null ? { rate: null, estimated, atCost, reason: 'no_solution' } : { rate, estimated, atCost };
 }
