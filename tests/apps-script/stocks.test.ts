@@ -67,6 +67,7 @@ function load(opts: { props?: Record<string, string>; resolver?: Resolver; fetch
   const sleeps: number[] = [];
   const order: string[] = [];
   const fetchCalls: { url: string; opts: any }[] = [];
+  const logs: string[] = [];
   const ss = {
     getSheetByName: (n: string) => sheets[n] ?? null,
     insertSheet: (n: string) => {
@@ -105,13 +106,13 @@ function load(opts: { props?: Record<string, string>; resolver?: Resolver; fetch
       computeDigest: (_a: string, bytes: number[]) =>
         Array.from(createHash('sha256').update(Buffer.from(bytes.map((b) => b & 255))).digest()).map((b) => (b > 127 ? b - 256 : b)),
     },
-    Logger: { log() {} },
+    Logger: { log: (m: unknown) => void logs.push(String(m)) },
   };
   const ctx = vm.createContext(sandbox);
   for (const f of FILES) vm.runInContext(readFileSync(resolve(process.cwd(), 'apps-script', f), 'utf8'), ctx, { filename: f });
   const run = (code: string) => vm.runInContext(code, ctx);
   const call = (body: unknown) => JSON.parse((ctx as any).doPost({ postData: { contents: JSON.stringify(body) } }).getContent());
-  return { sheets, props, state, fetchCalls, sleeps, order, run, call };
+  return { sheets, props, state, fetchCalls, sleeps, order, logs, run, call };
 }
 
 const base64Decode = (s: string) => Array.from(Buffer.from(s, 'base64')).map((b) => (b > 127 ? b - 256 : b));
@@ -227,7 +228,9 @@ describe('readSlips action', () => {
       b.run('setup()');
       const r = b.call({ token: T, action: 'readSlips', images: [img('a')] });
       expect(r.ok).toBe(true);
-      expect(r.items[0]).toMatchObject({ status: 'review', draft: {}, warnings: ['ai_failed'], imageHash: sha('a') });
+      expect(r.items[0]).toMatchObject({ status: 'review', draft: {}, imageHash: sha('a') });
+      expect(r.items[0].warnings[0]).toBe('ai_failed');
+      expect(r.items[0].warnings[1]).toMatch(/^ai_reason:/);
     }
   });
 
@@ -330,7 +333,7 @@ describe('fix round 1', () => {
     b.run('setup()');
     const r = b.call({ token: T, action: 'readSlips', images: [img('a'), img('b')] });
     expect(seen).toEqual([0, 1]); // first row already stored when the second call starts
-    expect(r.items.map((i: any) => i.warnings)).toEqual([[], ['ai_failed']]);
+    expect(r.items.map((i: any) => i.warnings)).toEqual([[], ['ai_failed', 'ai_reason:exception: timeout']]);
     expect(b.call({ token: T, action: 'pull' }).data.stock_inbox).toHaveLength(2);
   });
 
@@ -339,7 +342,7 @@ describe('fix round 1', () => {
     const b = load({ props: { GEMINI_API_KEY: 'k' }, fetch: () => (ok ? geminiOk(BUY) : { code: 500, body: '' }) });
     b.run('setup()');
     const first = b.call({ token: T, action: 'readSlips', images: [img('a')] }).items[0];
-    expect(first.warnings).toEqual(['ai_failed']);
+    expect(first.warnings).toEqual(['ai_failed', 'ai_reason:http_500']);
     ok = true;
     const second = b.call({ token: T, action: 'readSlips', images: [img('a')] }).items[0];
     expect(second.id).toBe(first.id);
@@ -487,5 +490,75 @@ describe('final review fixes (Gemini)', () => {
   it('I6: symbols are trimmed and uppercased', () => {
     expect(read({ ...BUY, symbol: ' nasdaq:aapl ' }).draft.symbol).toBe('NASDAQ:AAPL');
     expect(read({ ...BUY, symbol: 'ptt' }).draft.symbol).toBe('PTT');
+  });
+});
+
+describe('live fix: observable Gemini failures', () => {
+  const KEY = 'secret-key-123';
+  const readOne = (fetch: Fetch) => {
+    const b = load({ props: { GEMINI_API_KEY: KEY }, fetch });
+    b.run('setup()');
+    const it1 = b.call({ token: T, action: 'readSlips', images: [img('a')] }).items[0];
+    return { b, it1, reason: (it1.warnings as string[]).find((w) => w.startsWith('ai_reason:'))?.slice(10) };
+  };
+  const ok200 = (body: unknown) => () => ({ code: 200, body: JSON.stringify(body) });
+
+  it('http error: reason = http_<code>: <message from the JSON body>, key stripped, logged the same', () => {
+    const msg = `API key not valid. Please pass a valid API key. url?key=${KEY}&alt=json ${KEY}`;
+    const { b, it1, reason } = readOne(() => ({ code: 400, body: JSON.stringify({ error: { code: 400, message: msg, status: 'INVALID_ARGUMENT' } }) }));
+    expect(it1.warnings[0]).toBe('ai_failed');
+    expect(reason).toMatch(/^http_400: API key not valid\./);
+    expect(JSON.stringify(it1)).not.toContain(KEY);
+    expect(b.logs.join('\n')).toContain(reason);
+    expect(b.logs.join('\n')).not.toContain(KEY);
+  });
+
+  it('http error message is cut to 160 chars; non-JSON body uses the raw text', () => {
+    const { reason } = readOne(() => ({ code: 403, body: JSON.stringify({ error: { message: 'x'.repeat(300) } }) }));
+    expect(reason).toBe('http_403: ' + 'x'.repeat(160));
+    expect(readOne(() => ({ code: 404, body: 'Not Found' })).reason).toBe('http_404: Not Found');
+  });
+
+  it('exception: reason = exception: <message>, key stripped', () => {
+    const { it1, reason } = readOne(() => new Error(`Address unavailable: https://x/y?key=${KEY}`));
+    expect(reason).toMatch(/^exception: Address unavailable/);
+    expect(JSON.stringify(it1)).not.toContain(KEY);
+  });
+
+  it('200: skips thought parts and strips ``` fences', () => {
+    const { it1 } = readOne(ok200({ candidates: [{ finishReason: 'STOP', content: { parts: [
+      { text: 'thinking about it', thought: true },
+      { text: '```json\n' + JSON.stringify(BUY) + '\n```' },
+    ] } }] }));
+    expect(it1.warnings).toEqual([]);
+    expect(it1.draft).toMatchObject({ kind: 'buy', shares: '0.0153334' });
+    const { it1: it2 } = readOne(ok200({ candidates: [{ content: { parts: [{ text: '```\n' + JSON.stringify(BUY) + '```' }] } }] }));
+    expect(it2.draft.kind).toBe('buy');
+  });
+
+  it('200: SAFETY / RECITATION / OTHER -> blocked:<finishReason>', () => {
+    for (const fr of ['SAFETY', 'RECITATION', 'OTHER']) {
+      expect(readOne(ok200({ candidates: [{ finishReason: fr, content: { parts: [{ text: '{}' }] } }] })).reason).toBe('blocked:' + fr);
+    }
+  });
+
+  it('200: no usable text -> no_text; unparsable text -> bad_json: <first 80 chars>', () => {
+    expect(readOne(ok200({ candidates: [{ content: { parts: [{ text: 'hmm', thought: true }] } }] })).reason).toBe('no_text');
+    expect(readOne(ok200({ candidates: [] })).reason).toBe('no_text');
+    expect(readOne(ok200({ candidates: [{ content: { parts: [{ text: 'y'.repeat(200) }] } }] })).reason).toBe('bad_json: ' + 'y'.repeat(80));
+    expect(readOne(() => ({ code: 200, body: 'not json' })).reason).toBe('bad_json: not json');
+  });
+
+  it('a retry that fails again refreshes the reason on the same row', () => {
+    let code = 500;
+    const b = load({ props: { GEMINI_API_KEY: 'k' }, fetch: () => ({ code, body: JSON.stringify({ error: { message: 'm' + code } }) }) });
+    b.run('setup()');
+    const first = b.call({ token: T, action: 'readSlips', images: [img('a')] }).items[0];
+    expect(first.warnings).toEqual(['ai_failed', 'ai_reason:http_500: m500']);
+    code = 403;
+    const second = b.call({ token: T, action: 'readSlips', images: [img('a')] }).items[0];
+    expect(second.id).toBe(first.id);
+    expect(second.warnings).toEqual(['ai_failed', 'ai_reason:http_403: m403']);
+    expect(b.call({ token: T, action: 'pull' }).data.stock_inbox).toHaveLength(1);
   });
 });

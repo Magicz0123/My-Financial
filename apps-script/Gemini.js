@@ -98,8 +98,51 @@ function buildDraft_(raw) {
   return { draft: draft, warnings: warnings };
 }
 
-// Never throws: any failure -> null. Retries once on HTTP 429/5xx. Logs only the HTTP code.
+// Short failure reason that is safe to store and show: never contains the API key.
+function slipReason_(text, max, apiKey) {
+  var t = String(text === undefined || text === null ? '' : text).replace(/key=[^&\s]+/g, 'key=***');
+  if (apiKey) t = t.split(apiKey).join('***');
+  return t.replace(/[\x00-\x1F\x7F]+/g, ' ').replace(/^\s+|\s+$/g, '').slice(0, max);
+}
+
+function httpReason_(code, body, apiKey) {
+  var msg = body;
+  try {
+    var j = JSON.parse(body);
+    if (j && j.error && typeof j.error.message === 'string') msg = j.error.message;
+  } catch (e) { /* not JSON: use the raw text */ }
+  var m = slipReason_(msg, 160, apiKey);
+  return 'http_' + code + (m ? ': ' + m : '');
+}
+
+var SLIP_BLOCKED = ['SAFETY', 'RECITATION', 'OTHER', 'BLOCKLIST', 'PROHIBITED_CONTENT', 'SPII'];
+
+// 200 body text -> {draft, warnings} or {error}. Uses the first non-thought part with text; strips ``` fences.
+function parseGeminiBody_(text, apiKey) {
+  var body;
+  try { body = JSON.parse(text); } catch (e) { return { error: 'bad_json: ' + slipReason_(text, 80, apiKey) }; }
+  var cand = body && Array.isArray(body.candidates) ? body.candidates[0] : null;
+  if (!cand) {
+    var br = body && body.promptFeedback && body.promptFeedback.blockReason;
+    return { error: br ? 'blocked:' + slipReason_(br, 40, apiKey) : 'no_text' };
+  }
+  if (SLIP_BLOCKED.indexOf(cand.finishReason) >= 0) return { error: 'blocked:' + cand.finishReason };
+  var parts = cand.content && Array.isArray(cand.content.parts) ? cand.content.parts : [];
+  var part = null;
+  for (var i = 0; i < parts.length; i++) {
+    if (parts[i] && typeof parts[i].text === 'string' && parts[i].thought !== true) { part = parts[i]; break; }
+  }
+  if (!part) return { error: 'no_text' };
+  var t = part.text.replace(/^\s+|\s+$/g, '').replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '');
+  var raw;
+  try { raw = JSON.parse(t); } catch (e) { return { error: 'bad_json: ' + slipReason_(t, 80, apiKey) }; }
+  var r = buildDraft_(raw);
+  return r || { error: 'bad_json: ' + slipReason_(t, 80, apiKey) };
+}
+
+// Never throws: returns {draft, warnings} or {error: <short reason, no API key>}. Retries once on HTTP 429/5xx.
 function callGemini_(img, apiKey, model) {
+  var r;
   try {
     var url = 'https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(model) + ':generateContent';
     var payload = JSON.stringify({
@@ -115,18 +158,17 @@ function callGemini_(img, apiKey, model) {
         muteHttpExceptions: true
       });
       var code = res.getResponseCode();
-      if (code === 200) {
-        var body = JSON.parse(res.getContentText());
-        return buildDraft_(JSON.parse(body.candidates[0].content.parts[0].text));
-      }
-      Logger.log('gemini http ' + code);
-      if (attempt === 0 && (code === 429 || code >= 500)) { Utilities.sleep(1000); continue; }
-      return null;
+      if (code === 200) { r = parseGeminiBody_(res.getContentText(), apiKey); break; }
+      r = { error: httpReason_(code, res.getContentText(), apiKey) };
+      if (attempt === 0 && (code === 429 || code >= 500)) { Logger.log('gemini ' + r.error); Utilities.sleep(1000); continue; }
+      break;
     }
-    return null;
   } catch (e) {
-    return null;
+    r = { error: 'exception: ' + slipReason_(e && e.message !== undefined ? e.message : e, 160, apiKey) };
   }
+  if (!r) r = { error: 'no_text' };
+  if (r.error) Logger.log('gemini ' + r.error);
+  return r;
 }
 
 function validSlipImages_(images) {
@@ -163,14 +205,15 @@ function processSlip_(ss, im, h, apiKey, model, done) {
     var cur = liveSlipsByHash_(ss)[h]; // re-read: another request may have written meanwhile
     var item;
     if (cur && !retryableSlip_(cur)) item = cur;
-    else if (cur && !r) item = cur; // retry failed again: keep the row as is
     else {
+      // sticky ai_failed: update that row in place (a retry that fails again refreshes the reason)
+      var failed = !!r.error;
       item = {
-        id: cur ? cur.id : Utilities.getUuid(), // sticky ai_failed: update that row in place
+        id: cur ? cur.id : Utilities.getUuid(),
         createdAt: cur ? cur.createdAt : new Date().toISOString(),
         status: 'review',
-        draft: r ? r.draft : {},
-        warnings: r ? r.warnings : ['ai_failed'],
+        draft: failed ? {} : r.draft,
+        warnings: failed ? ['ai_failed', 'ai_reason:' + r.error] : r.warnings,
         imageHash: h
       };
       upsertRows(ss, 'stock_inbox', [item]);
