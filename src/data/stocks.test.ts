@@ -472,28 +472,57 @@ describe('live fix: slip previews', () => {
 });
 
 describe('live fix: daily rate for a date', () => {
-  it('uses the dailyRates cache without calling the API', async () => {
+  const NOW = new Date('2026-12-20T05:00:00Z'); // BKK 2026-12-20 → settled cutoff 2026-12-17
+  const ok = (daily: Record<string, unknown>) => ({ ok: true, prices: {}, usdThb: null, daily });
+
+  it('uses a settled cached dailyRate without calling the API', async () => {
     K.dailyRates.value = { '2026-12-01': '33.1' };
-    expect(await K.fetchDailyRate('2026-12-01')).toBe('33.1');
+    expect(await K.fetchDailyRate('2026-12-01', NOW)).toEqual({ rate: '33.1', settled: true });
     expect(calls.filter((c) => c.action === 'prices')).toHaveLength(0);
   });
 
   it('otherwise asks the backend prices action for that one date and caches it', async () => {
-    handler = (b) => (b.action === 'prices' ? { ok: true, prices: {}, usdThb: null, daily: { [b.dates[0]]: '34.567' } } : { ok: false });
-    expect(await K.fetchDailyRate('2026-11-05')).toBe('34.567');
+    handler = (b) => (b.action === 'prices' ? ok({ [b.dates[0]]: '34.567' }) : { ok: false });
+    expect(await K.fetchDailyRate('2026-11-05', NOW)).toEqual({ rate: '34.567', settled: true });
     const c = calls.filter((x) => x.action === 'prices');
     expect(c).toHaveLength(1);
     expect(c[0]).toMatchObject({ symbols: [], dates: ['2026-11-05'] });
     expect(K.dailyRates.value['2026-11-05']).toBe('34.567');
   });
 
+  it('a date newer than the settled cutoff (same cutoff as refreshPrices) is settled:false', async () => {
+    handler = (b) => ok(Object.fromEntries(b.dates.map((d: string) => [d, '35.5'])));
+    expect(await K.fetchDailyRate('2026-12-17', NOW)).toEqual({ rate: '35.5', settled: true });
+    expect(await K.fetchDailyRate('2026-12-18', NOW)).toEqual({ rate: '35.5', settled: false });
+  });
+
+  it('a cached unsettled rate is refetched, not trusted', async () => {
+    K.dailyRates.value = { '2026-12-19': '30' };
+    handler = (b) => ok({ [b.dates[0]]: '35.25' });
+    expect(await K.fetchDailyRate('2026-12-19', NOW)).toEqual({ rate: '35.25', settled: false });
+    expect(calls.filter((c) => c.action === 'prices')).toHaveLength(1);
+  });
+
   it('null / failure / bad date -> null', async () => {
-    handler = () => ({ ok: true, prices: {}, usdThb: null, daily: { '2026-11-06': null } });
-    expect(await K.fetchDailyRate('2026-11-06')).toBeNull();
+    handler = () => ok({ '2026-11-06': null });
+    expect(await K.fetchDailyRate('2026-11-06', NOW)).toBeNull();
     handler = () => ({ ok: false, error: 'busy' });
-    expect(await K.fetchDailyRate('2026-11-07')).toBeNull();
+    expect(await K.fetchDailyRate('2026-11-07', NOW)).toBeNull();
     const n = calls.length;
-    expect(await K.fetchDailyRate('2026-13-40')).toBeNull();
+    expect(await K.fetchDailyRate('2026-13-40', NOW)).toBeNull();
     expect(calls.length).toBe(n);
+  });
+
+  it('fetchDailyRates asks for all needed dates in ONE deduped call and maps each date', async () => {
+    K.dailyRates.value = { '2026-11-01': '33' };
+    handler = (b) => ok({ '2026-11-02': '34', '2026-12-19': '35' });
+    const r = await K.fetchDailyRates(['2026-11-02', '2026-11-01', '2026-11-02', '2026-12-19', '2026-11-03', 'bad'], NOW);
+    const c = calls.filter((x) => x.action === 'prices');
+    expect(c).toHaveLength(1);
+    expect([...c[0].dates].sort()).toEqual(['2026-11-02', '2026-11-03', '2026-12-19']);
+    expect(r).toEqual({
+      '2026-11-01': { rate: '33', settled: true }, '2026-11-02': { rate: '34', settled: true },
+      '2026-12-19': { rate: '35', settled: false }, '2026-11-03': null, bad: null,
+    });
   });
 });

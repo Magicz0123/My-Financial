@@ -137,24 +137,49 @@ const realDay = (v: string) => {
   return dt.getUTCFullYear() === y && dt.getUTCMonth() === m - 1 && dt.getUTCDate() === d;
 };
 
+/** เรทของวันหนึ่ง: settled = วันนั้นเก่ากว่าเส้นตัด (≤ settledBefore) ค่านิ่งแล้ว ใช้บันทึกได้; false = ยังไม่ปิด แสดงดูได้อย่างเดียว */
+export interface DayRate { rate: Dec; settled: boolean }
+
 /**
- * เรท USD/THB ของวันนั้นจากชีต (ใช้เติมช่องเรทในฟอร์ม): มีในเครื่องแล้วใช้เลย ไม่มีก็ถาม action 'prices' ด้วยวันที่เดียว
+ * เรท USD/THB ของหลายวันจากชีต (ใช้เติมช่องเรทในฟอร์ม) ในการเรียก 'prices' ครั้งเดียว (วันที่ไม่ซ้ำ):
+ * วันที่นิ่งแล้วและมีในเครื่อง → ใช้เลย; วันที่ใหม่กว่าเส้นตัด (เส้นเดียวกับ refreshPrices) → ถามใหม่เสมอ
  * ได้ค่าแล้วเก็บลง dailyRates. ไม่ได้ (null/#N/A/เน็ตหลุด/วันที่ผิด) → null ไม่ throw
  */
-export async function fetchDailyRate(date: DateStr): Promise<Dec | null> {
-  if (!realDay(date)) return null;
-  const have = dailyRates.value[date];
-  if (isDec(have)) return have;
-  try {
-    const res = await callApi('prices', { symbols: [], dates: [date] });
-    const v = (res.daily ?? {})[date];
-    if (!isDec(v)) return null;
-    dailyRates.value = { ...dailyRates.value, [date]: v };
-    persistPrices();
-    return v;
-  } catch {
-    return null;
+export async function fetchDailyRates(dates: DateStr[], now: Date = new Date()): Promise<Record<DateStr, DayRate | null>> {
+  const cutoff = settledBefore(now);
+  const out: Record<DateStr, DayRate | null> = {};
+  const ask: DateStr[] = [];
+  for (const d of new Set(dates)) {
+    out[d] = null;
+    if (!realDay(d)) continue;
+    const have = dailyRates.value[d];
+    if (isDec(have) && d <= cutoff) out[d] = { rate: have, settled: true };
+    else ask.push(d);
   }
+  for (let i = 0; i < ask.length; i += MAX_DATES) {
+    const chunk = ask.slice(i, i + MAX_DATES);
+    try {
+      const res = await callApi('prices', { symbols: [], dates: chunk });
+      const got = (res.daily ?? {}) as Record<string, unknown>;
+      const next = { ...dailyRates.value };
+      for (const d of chunk) {
+        const v = got[d];
+        if (isDec(v)) { next[d] = v; out[d] = { rate: v, settled: d <= cutoff }; }
+      }
+      dailyRates.value = next;
+      persistPrices();
+    } catch { /* เน็ตหลุด: วันที่ในชุดนี้ได้ null (หรือค่าเดิมที่ยังไม่ปิดด้านล่าง) */ }
+    for (const d of chunk) {
+      const have = dailyRates.value[d];
+      if (!out[d] && isDec(have)) out[d] = { rate: have, settled: false }; // ค่าเก่าที่ยังไม่ปิด: ให้ดูได้เท่านั้น
+    }
+  }
+  return out;
+}
+
+/** เรทของวันเดียว (ดู fetchDailyRates) */
+export async function fetchDailyRate(date: DateStr, now: Date = new Date()): Promise<DayRate | null> {
+  return (await fetchDailyRates([date], now))[date] ?? null;
 }
 
 /* ---------- รายการหุ้น / รอตรวจ ---------- */
