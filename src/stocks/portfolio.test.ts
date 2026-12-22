@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { computeLedger } from './ledger';
 import { portfolioSummary } from './portfolio';
 import type { StockEvent } from './types';
-import { q, add } from './num';
+import { q, add, sub } from './num';
 
 let seq = 0;
 const ev = (p: Partial<StockEvent> & Pick<StockEvent, 'kind'>): StockEvent => {
@@ -167,5 +167,75 @@ describe('portfolioSummary', () => {
     const exact = portfolioSummary(l, { AAPL: { price: '110', at } }, '34');
     expect(exact.usdCash.incomplete).toBe(false);
     expect(exact.total.incomplete).toBe(false);
+  });
+});
+
+describe('portfolioSummary cost method', () => {
+  const evs = () => [
+    fxBuy('1000', '32000', '32', { date: '2026-12-01' }),
+    fxBuy('1000', '34000', '34', { date: '2026-12-01' }),
+    ev({ id: 'B1', kind: 'buy', ...AAPL, date: '2026-12-02', shares: '10', price: '100' }), // $1000 / ฿32000
+    ev({ id: 'B2', kind: 'buy', ...AAPL, date: '2026-12-03', shares: '10', price: '100' }), // $1000 / ฿34000
+    ev({ id: 'S', kind: 'sell', ...AAPL, date: '2026-12-04', shares: '5', price: '120', rate: '35', rateSource: 'slip' }), // ฿21000
+    ev({ id: 'P1', kind: 'buy', market: 'TH', symbol: 'PTT', date: '2026-12-02', shares: '100', price: '30' }),
+    ev({ id: 'P2', kind: 'buy', market: 'TH', symbol: 'PTT', date: '2026-12-03', shares: '100', price: '40' }),
+    ev({ id: 'PS', kind: 'sell', market: 'TH', symbol: 'PTT', date: '2026-12-04', shares: '100', price: '50' }),
+  ];
+  const px = { AAPL: { price: '130', at }, PTT: { price: '45', at } };
+
+  it('defaults to average; fifo moves gain between realized and unrealized but the total is identical', () => {
+    const l = computeLedger(evs(), noRate);
+    const avg = portfolioSummary(l, px, '36');
+    const avg2 = portfolioSummary(l, px, '36', { method: 'avg' });
+    const fifo = portfolioSummary(l, px, '36', { method: 'fifo' });
+    expect(avg2.total).toEqual(avg.total);
+    // avg: AAPL sold cost ฿16500 → realized 4500; PTT sold cost 3500 → 1500
+    expect(avg.total.realizedThb).toEqual(q(6000));
+    // fifo: AAPL sold B1 half ฿16000 → 5000; PTT sold P1 3000 → 2000
+    expect(fifo.total.realizedThb).toEqual(q(7000));
+    expect(fifo.total.gainThb).toEqual(avg.total.gainThb);
+    expect(add(fifo.total.realizedThb, fifo.total.unrealizedThb)).toEqual(add(avg.total.realizedThb, avg.total.unrealizedThb));
+    // realized split, fifo: AAPL fx = 500×35 − 16000 = 1500, price 3500; PTT price 2000
+    expect(fifo.total.realizedFromFxThb).toEqual(q(1500));
+    expect(fifo.total.realizedFromPriceThb).toEqual(q(5500));
+    // avg: AAPL fx = 500×35 − 16500 = 1000
+    expect(avg.total.realizedFromFxThb).toEqual(q(1000));
+    expect(fifo.total.method).toBe('fifo');
+  });
+
+  it('rows keep the average cost per share (Dime check) in both views; fifo rows list lots', () => {
+    const l = computeLedger(evs(), noRate);
+    const fifo = portfolioSummary(l, px, '36', { method: 'fifo' });
+    const avg = portfolioSummary(l, px, '36', { method: 'avg' });
+    const fr = fifo.rows.find(r => r.symbol === 'AAPL')!;
+    const ar = avg.rows.find(r => r.symbol === 'AAPL')!;
+    expect(fr.avgCostNative).toEqual(q(100));
+    expect(ar.avgCostNative).toEqual(q(100));
+    expect(ar.lots).toBeUndefined();
+    expect(fr.lots!.map(x => [x.label, x.sharesLeft, x.sharesInitial])).toEqual([['AAPL 01', q(5), q(10)], ['AAPL 02', q(10), q(10)]]);
+    const l1 = fr.lots![0];
+    expect(l1).toMatchObject({ costPerShareNative: q(100), rate: q(32), costThb: q(16000), valueThb: q(23400), gainThb: q(7400) });
+    expect(l1.fromFxThb).toEqual(q(2000)); // 500×36 − 16000
+    expect(l1.fromPriceThb).toEqual(q(5400));
+    expect(fr.gainThb).toEqual(sub(q(70200), q(50000)));
+    expect(ar.gainThb).toEqual(sub(q(70200), q(49500)));
+    const pr = fifo.rows.find(r => r.symbol === 'PTT')!;
+    expect(pr.lots!.map(x => x.label)).toEqual(['PTT 02']);
+    expect(pr.soldLots!.map(x => x.label)).toEqual(['PTT 01']);
+    expect(pr.soldLots![0]).toMatchObject({ sharesLeft: q(0), sharesInitial: q(100), costPerShareNative: q(30) });
+  });
+
+  it('fifo excludes only holdings whose remaining lots have unknown THB cost', () => {
+    const l = computeLedger([
+      ev({ kind: 'buy', ...AAPL, date: '2026-12-01', shares: '1', price: '100' }),
+      fxBuy('100', '3300', '33', { date: '2026-12-02' }),
+      ev({ kind: 'buy', ...AAPL, date: '2026-12-03', shares: '1', price: '100' }),
+      ev({ kind: 'sell', ...AAPL, date: '2026-12-04', shares: '1', price: '120', rate: '34', rateSource: 'slip' }),
+    ], noRate);
+    const fifo = portfolioSummary(l, { AAPL: { price: '130', at } }, '35', { method: 'fifo' });
+    const avg = portfolioSummary(l, { AAPL: { price: '130', at } }, '35', { method: 'avg' });
+    expect(avg.incompleteCost).toEqual(['AAPL']);
+    expect(fifo.incompleteCost).toEqual([]);
+    expect(fifo.us.costThb).toEqual(q(3300));
   });
 });
