@@ -4,7 +4,7 @@ import type { Wallet } from '../core/types';
 import { state, stockInbox } from '../data/store';
 import type { InboxItem, StockEvent } from '../stocks/types';
 import { strings, t } from './strings';
-import { ALL_NUM, baseEvent, checkForm, FEES, label, StockFields, type Form } from './stockForm';
+import { ALL_NUM, baseEvent, checkForm, FEES, label, StockFields, US_RATE_KINDS, type Form } from './stockForm';
 
 /** ค่าตั้งต้นของฟอร์มจากร่างของ AI (ช่องที่ AI อ่านไม่ได้ = ว่าง) */
 function initialForm(it: InboxItem): Form {
@@ -33,12 +33,11 @@ function build(it: InboxItem, f: Form, wallets: Wallet[]): Built {
     // โปรไม่มีค่าธรรมเนียมใช้ได้เมื่อทุกช่องยังเป็นศูนย์/ว่าง
     const anyFee = FEES.some((k) => typeof out[k] === 'string' && !/^-?0+(\.0*)?$/.test(out[k] as string));
     if (draft.promoFree !== undefined && !anyFee) event.promoFree = draft.promoFree;
-    if (out.rate === undefined && draft.rate && draft.kind === kind) event.rate = draft.rate;
   }
-  if ((kind === 'dividend' || kind === 'free_share') && draft.rate && draft.kind === kind) event.rate = draft.rate;
+  // เรทของหุ้น US มาจากช่องเรทในฟอร์มเท่านั้น (เติมจากร่าง AI ให้เห็นและแก้ได้): ไม่คัดลอกเรทที่ผู้ใช้ไม่เห็น
   if (draft.kind === kind) {
     if (draft.estimated !== undefined) event.estimated = draft.estimated;
-    if (draft.rateSource !== undefined) event.rateSource = draft.rateSource;
+    if (draft.rateSource !== undefined && !US_RATE_KINDS.includes(kind)) event.rateSource = draft.rateSource;
     if (draft.note) event.note = draft.note;
   }
   const bad = Object.keys(errors).length > 0 || missing.length > 0;

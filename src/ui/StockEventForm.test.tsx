@@ -113,4 +113,61 @@ describe('StockEventForm', () => {
     pick(getByLabelText('ชนิด'), 'sell');
     expect(getByLabelText('มูลค่าซื้อขาย (ก่อนค่าธรรมเนียม)')).toBeTruthy();
   });
+
+  describe('C2/I2: US rate field', () => {
+    const usBuy = () => ev({ id: 'u1', kind: 'buy', market: 'US', symbol: 'NASDAQ:AAPL', shares: '2', price: '100', amount: '200',
+      commission: '1', vat: '0', otherFee: '0', feeCurrency: 'USD', rate: '35.1234', rateSource: 'slip', orderRef: 'R1' });
+
+    it('editing a US buy keeps its slip rate and the THB cost does not change', async () => {
+      stockEvents.value = [usBuy()];
+      const before = stocks.ledger.value.holdings[0].costThb;
+      const { getByLabelText, getByText } = render(<StockEventForm id="u1" />);
+      expect((getByLabelText('เรท (บาทต่อ 1 ดอลลาร์)') as HTMLInputElement).value).toBe('35.1234');
+      set(getByLabelText('เลขอ้างอิง'), 'R1-fixed');
+      fireEvent.click(getByText('บันทึก'));
+      await waitFor(() => expect(saveStockEvent).toHaveBeenCalledTimes(1));
+      const saved = saveStockEvent.mock.calls[0][0] as StockEvent;
+      expect(saved).toMatchObject({ rate: '35.1234', rateSource: 'slip', orderRef: 'R1-fixed' });
+      expect(stocks.ledger.value.holdings[0].costThb).toEqual(before);
+    });
+
+    it('clearing the rate falls back to the daily rate and removes rateSource', async () => {
+      stockEvents.value = [usBuy()];
+      const { getByLabelText, getByText } = render(<StockEventForm id="u1" />);
+      set(getByLabelText('เรท (บาทต่อ 1 ดอลลาร์)'), '');
+      fireEvent.click(getByText('บันทึก'));
+      await waitFor(() => expect(saveStockEvent).toHaveBeenCalledTimes(1));
+      const saved = saveStockEvent.mock.calls[0][0] as StockEvent;
+      expect(saved.rate).toBeUndefined();
+      expect('rateSource' in saved).toBe(false);
+      expect(stocks.needsDaily(saved)).toBe(true);
+    });
+
+    it('typing a rate on a new US dividend / free share stores it exactly with rateSource slip', async () => {
+      for (const kind of ['dividend', 'free_share', 'sell'] as const) {
+        saveStockEvent.mockClear();
+        cleanup();
+        const { getByLabelText, getByText } = render(<StockEventForm />);
+        pick(getByLabelText('ชนิด'), kind);
+        pick(getByLabelText('วันที่'), '2026-12-15');
+        pick(getByLabelText('ตลาด'), 'US');
+        set(getByLabelText('ชื่อหุ้น'), 'AAPL');
+        if (kind === 'dividend') set(getByLabelText('ปันผลก่อนหักภาษี'), '1.5');
+        else { set(getByLabelText('จำนวนหุ้น'), '1'); set(getByLabelText('ราคา'), '100'); }
+        set(getByLabelText('เรท (บาทต่อ 1 ดอลลาร์)'), '34.567891');
+        fireEvent.click(getByText('บันทึก'));
+        await waitFor(() => expect(saveStockEvent).toHaveBeenCalledTimes(1));
+        expect(saveStockEvent.mock.calls[0][0]).toMatchObject({ kind, rate: '34.567891', rateSource: 'slip' });
+      }
+    });
+
+    it('TH trades have no rate field', () => {
+      const { getByLabelText, queryByLabelText } = render(<StockEventForm />);
+      pick(getByLabelText('ชนิด'), 'buy');
+      pick(getByLabelText('ตลาด'), 'TH');
+      expect(queryByLabelText('เรท (บาทต่อ 1 ดอลลาร์)')).toBeNull();
+      pick(getByLabelText('ตลาด'), 'US');
+      expect(queryByLabelText('เรท (บาทต่อ 1 ดอลลาร์)')).not.toBeNull();
+    });
+  });
 });

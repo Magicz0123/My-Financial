@@ -10,16 +10,22 @@ export const KINDS: StockEventKind[] = ['buy', 'sell', 'dividend', 'fx_buy', 'fx
 export const FEES = ['commission', 'vat', 'otherFee'];
 /** ช่องตัวเลขของแต่ละชนิด (ตามลำดับที่แสดง) */
 export const NUM: Record<StockEventKind, string[]> = {
-  buy: ['shares', 'price', 'amount', ...FEES],
-  sell: ['shares', 'price', 'amount', ...FEES],
-  dividend: ['gross', 'whtRate', 'wht', 'net', 'companyTaxRate'],
+  buy: ['shares', 'price', 'amount', 'rate', ...FEES],
+  sell: ['shares', 'price', 'amount', 'rate', ...FEES],
+  dividend: ['gross', 'whtRate', 'wht', 'net', 'rate', 'companyTaxRate'],
   fx_buy: ['thb', 'usd', 'rate'],
   fx_sell: ['thb', 'usd', 'rate'],
   deposit: ['thb'],
   withdraw: ['thb'],
   split: ['ratioFrom', 'ratioTo'],
-  free_share: ['shares', 'price'],
+  free_share: ['shares', 'price', 'rate'],
 };
+/** ชนิดที่มีช่องเรทเฉพาะหุ้น US: มีเรท → rateSource 'slip', ไม่มีเรท → ไม่มี rateSource (ใช้เรทรายวัน) */
+export const US_RATE_KINDS: StockEventKind[] = ['buy', 'sell', 'dividend', 'free_share'];
+/** ช่องตัวเลขที่ใช้จริงตามตลาด: เรทเฉพาะ US, ภาษีที่บริษัทจ่ายเฉพาะ TH */
+export function numsFor(kind: StockEventKind, market: string): string[] {
+  return NUM[kind].filter((k) => (k !== 'companyTaxRate' || market === 'TH') && (k !== 'rate' || !US_RATE_KINDS.includes(kind) || market === 'US'));
+}
 export const HAS_SYMBOL: StockEventKind[] = ['buy', 'sell', 'dividend', 'split', 'free_share'];
 export const ALL_NUM = [...new Set(Object.values(NUM).flat())];
 export const REQUIRED: Record<StockEventKind, string[]> = {
@@ -53,7 +59,7 @@ export function checkForm(f: Form, opts: { requireFees?: boolean; wallets: Walle
   const missing: string[] = [];
   const loose: Record<string, unknown> = { kind: f.kind || undefined, symbol: f.symbol.trim() || undefined, date: f.date || undefined, orderRef: f.orderRef.trim() || undefined };
   const kind = isKind(f.kind) ? f.kind : null;
-  const nums = kind ? NUM[kind] : [];
+  const nums = kind ? numsFor(kind, f.market) : [];
   const out: Record<string, unknown> = {};
   for (const k of ALL_NUM) {
     const raw = f[k].trim();
@@ -91,6 +97,10 @@ export function baseEvent(core: Core, f: Form, id: string, createdAt: string): R
   if (f.orderRef.trim()) event.orderRef = f.orderRef.trim();
   if (HAS_SYMBOL.includes(kind) && (f.market === 'US' || f.market === 'TH')) event.market = f.market;
   if (event.market !== 'TH') delete event.companyTaxRate;
+  if (US_RATE_KINDS.includes(kind)) {
+    if (event.market !== 'US') delete event.rate;
+    if (event.rate !== undefined) event.rateSource = 'slip';
+  }
   if ((kind === 'buy' || kind === 'sell') && (f.feeCurrency === 'USD' || f.feeCurrency === 'THB')) event.feeCurrency = f.feeCurrency;
   if (kind === 'deposit' || kind === 'withdraw') event.walletId = f.walletId;
   return event;
@@ -108,7 +118,7 @@ interface FieldsProps {
 /** ช่องกรอกตามชนิดรายการ: ชนิด → วันที่ → (ตลาด+ชื่อหุ้น) → ตัวเลข → สกุลค่าธรรมเนียม/บัญชี → เลขอ้างอิง */
 export function StockFields({ prefix, f, errors, setField, wallets }: FieldsProps) {
   const kind = isKind(f.kind) ? f.kind : null;
-  const nums = kind ? NUM[kind].filter((k) => k !== 'companyTaxRate' || f.market === 'TH') : [];
+  const nums = kind ? numsFor(kind, f.market) : [];
   const errId = (k: string) => `${prefix}-${k}-err`;
   const renderNum = (k: string) => (
     <div class="fieldwrap" key={k}>

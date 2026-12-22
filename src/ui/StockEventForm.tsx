@@ -4,7 +4,7 @@ import { state, stockEvents } from '../data/store';
 import type { StockEvent } from '../stocks/types';
 import { navigate } from './router';
 import { t } from './strings';
-import { ALL_NUM, baseEvent, checkForm, StockFields, type Form } from './stockForm';
+import { ALL_NUM, baseEvent, checkForm, StockFields, US_RATE_KINDS, type Form } from './stockForm';
 
 const nowIso = () => new Date().toISOString();
 const newId = () => `se-m-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
@@ -19,7 +19,7 @@ function initialForm(e: StockEvent | undefined): Form {
   return f;
 }
 
-/** ฟิลด์ที่ฟอร์มนี้เป็นเจ้าของ: ตอนแก้จะลบแล้วใส่ตามฟอร์ม (ช่องที่ล้างจึงหายไป) ส่วนที่เหลือ (rate/note/estimated…) คงไว้ */
+/** ฟิลด์ที่ฟอร์มนี้เป็นเจ้าของ: ตอนแก้จะลบแล้วใส่ตามฟอร์ม (ช่องที่ล้างจึงหายไป รวมเรท) ส่วนที่เหลือ (note/estimated…) คงไว้ */
 const OWNED = [...ALL_NUM, 'market', 'symbol', 'orderRef', 'feeCurrency', 'walletId'];
 /** ข้อมูลที่ผูกกับชนิดเดิม: เปลี่ยนชนิดแล้วไม่ควรติดไป */
 const KIND_BOUND = ['rate', 'rateSource', 'estimated', 'promoFree'];
@@ -56,7 +56,10 @@ export function StockEventForm({ id }: { id?: string }) {
     const base: Record<string, unknown> = { ...(orig ?? {}) };
     for (const k of OWNED) delete base[k];
     if (orig && orig.kind !== core.kind) for (const k of KIND_BOUND) delete base[k];
-    return { ...base, ...baseEvent(core, f, eventId, created), createdAt: created } as unknown as StockEvent;
+    const next: Record<string, unknown> = { ...base, ...baseEvent(core, f, eventId, created), createdAt: created };
+    // หุ้น US: rateSource 'slip' เฉพาะเมื่อมีเรท; ล้างเรทแล้ว → ไม่มี rateSource (ใช้เรทรายวัน)
+    if (US_RATE_KINDS.includes(core.kind) && next.rate === undefined) delete next.rateSource;
+    return next as unknown as StockEvent;
   };
 
   async function run(ev: StockEvent) {

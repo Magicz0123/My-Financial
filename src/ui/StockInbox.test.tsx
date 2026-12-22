@@ -252,4 +252,33 @@ describe('StockInbox', () => {
     type(price, '');
     expect(s.getByText('ยืนยันรายการนี้').getAttribute('aria-describedby')).toMatch(/missing$/);
   });
+
+  it('I2: the AI-read rate of a US buy is shown in the rate field, editable, and confirmed with rateSource slip', async () => {
+    stockInbox.value = [item('a', buy({ rate: '34.5' })), item('b', buy({ orderRef: 'R2', symbol: 'NASDAQ:MSFT' }))];
+    render(<StockInbox />);
+    const s1 = within(section(1));
+    const rate = s1.getByLabelText('เรท (บาทต่อ 1 ดอลลาร์)') as HTMLInputElement;
+    expect(rate.value).toBe('34.5');
+    type(rate, '34.25');
+    fireEvent.click(s1.getByText('ยืนยันรายการนี้'));
+    await waitFor(() => expect(confirmInbox).toHaveBeenCalledTimes(1));
+    expect(confirmInbox.mock.calls[0][1]).toMatchObject({ rate: '34.25', rateSource: 'slip' });
+    const s2 = within(section(1)); // item b is now first
+    expect((s2.getByLabelText('เรท (บาทต่อ 1 ดอลลาร์)') as HTMLInputElement).value).toBe('');
+    fireEvent.click(s2.getByText('ยืนยันรายการนี้'));
+    await waitFor(() => expect(confirmInbox).toHaveBeenCalledTimes(2));
+    const ev = confirmInbox.mock.calls[1][1];
+    expect(ev.rate).toBeUndefined();
+    expect('rateSource' in ev).toBe(false);
+  });
+
+  it('I2: clearing the AI rate before confirm drops it (never saved unseen)', async () => {
+    stockInbox.value = [item('a', { kind: 'dividend', market: 'US', symbol: 'AAPL', date: '2026-12-18', gross: '1', rate: '3.45' })];
+    render(<StockInbox />);
+    const s = within(section(1));
+    type(s.getByLabelText('เรท (บาทต่อ 1 ดอลลาร์)'), '');
+    fireEvent.click(s.getByText('ยืนยันรายการนี้'));
+    await waitFor(() => expect(confirmInbox).toHaveBeenCalled());
+    expect(confirmInbox.mock.calls[0][1].rate).toBeUndefined();
+  });
 });
