@@ -1,7 +1,7 @@
 import { computed, signal } from '@preact/signals';
 import type { DateStr, Tx } from '../core/types';
 import type { Dec, InboxItem, StockEvent } from '../stocks/types';
-import { computeLedger, marketOf } from '../stocks/ledger';
+import { computeLedger, marketOf, type CostMethod } from '../stocks/ledger';
 import { bkkDate } from '../core/time';
 import { portfolioSummary } from '../stocks/portfolio';
 import { parseDec, q, qToDecExact, toSatangForBudget } from '../stocks/num';
@@ -73,9 +73,21 @@ export const usdThbEffective = computed<{ now: Dec; estimated: false } | { now: 
   const last = Object.keys(d).filter((k) => isDec(d[k])).sort().pop();
   return last ? { now: d[last], estimated: true, date: last } : null;
 });
+/* ---------- วิธีคิดต้นทุน (จำไว้ในเครื่องนี้เท่านั้น ไม่ซิงก์) ---------- */
+const METHOD_KEY = 'fin.stockCostMethod';
+function loadMethod(): CostMethod {
+  try { return localStorage.getItem(METHOD_KEY) === 'avg' ? 'avg' : 'fifo'; } catch { return 'fifo'; }
+}
+/** 'fifo' = แยก lot ขาย lot เก่าสุดก่อน (ค่าเริ่มต้น), 'avg' = ต้นทุนเฉลี่ยแบบ Dime */
+export const costMethod = signal<CostMethod>(loadMethod());
+export function setCostMethod(m: CostMethod) {
+  costMethod.value = m;
+  try { localStorage.setItem(METHOD_KEY, m); } catch { /* ใช้ในหน่วยความจำต่อ */ }
+}
+
 export const portfolio = computed(() => {
   const r = usdThbEffective.value;
-  return portfolioSummary(ledger.value, prices.value, r?.now ?? null, { rateEstimated: !!r?.estimated });
+  return portfolioSummary(ledger.value, prices.value, r?.now ?? null, { rateEstimated: !!r?.estimated, method: costMethod.value });
 });
 
 const SYMBOL_RE = /^[A-Za-z0-9:._-]{1,32}$/;
