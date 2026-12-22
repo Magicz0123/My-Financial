@@ -5,7 +5,12 @@ import { q, add, sub, mul, div, cmp, isZero } from './num';
 /** A USD lot. thbCostLeft null = THB cost unknown (no slip rate and no daily rate). */
 export interface UsdLot { sourceId: string; date: DateStr; usdLeft: Q; thbCostLeft: Q | null; estimated: boolean }
 /** Average cost = cost ÷ shares (display only). costThbIncomplete: some THB cost could not be priced (missing_rate). */
-export interface Holding { market: Market; symbol: string; shares: Q; costNative: Q; costThb: Q; freeShares: Q; costThbIncomplete: boolean }
+/**
+ * symbol = holding key part: the ticker, trimmed, uppercased, exchange prefix removed ('NASDAQ:AAPL' / 'aapl' → 'AAPL').
+ * querySymbol = spelling to send to GOOGLEFINANCE: the most recent exchange-qualified spelling stored for this holding,
+ * else the most recent spelling (trimmed + uppercased).
+ */
+export interface Holding { market: Market; symbol: string; querySymbol: string; shares: Q; costNative: Q; costThb: Q; freeShares: Q; costThbIncomplete: boolean }
 /** THB fields are null when no rate was available (never guessed); gains are null on an oversell (history incomplete). */
 export interface Realized {
   eventId: string; date: DateStr; market: Market; symbol: string;
@@ -55,6 +60,11 @@ const NUM_FIELDS = ['shares', 'price', 'amount', 'thb', 'usd', 'rate', 'commissi
 const minQ = (a: Q, b: Q) => (cmp(a, b) <= 0 ? a : b);
 const absQ = (a: Q): Q => (a.n < 0n ? { n: -a.n, d: a.d } : a);
 const pos = (a: Q | null): Q | null => (a && a.n > 0n ? a : null);
+/** Ticker of a stored symbol: trim + uppercase, a Thai ':BKK' suffix and any 'EXCHANGE:' prefix removed. */
+export const tickerOf = (symbol?: string): string => {
+  const s = (symbol ?? '').trim().toUpperCase().replace(/:BKK$/, '');
+  return s.slice(s.lastIndexOf(':') + 1);
+};
 export const marketOf = (e: Pick<StockEvent, 'market' | 'symbol'>): Market => e.market ?? (e.symbol?.includes(':') ? 'US' : 'TH');
 const tryQ = (d: Dec | null | undefined): Q | null | 'bad' => {
   if (d === undefined || d === null || d === '') return null;
@@ -102,10 +112,11 @@ export function computeLedger(events: StockEvent[], dailyRate: (date: DateStr) =
   /** For USD not covered by lots: the event's slip rate first, else the daily rate (deterministic: no daily fetch needed when the slip has a rate). */
   const shortfallRate = (e: StockEvent): Q | null => pos(val(e, e.rate)) ?? daily(e.date);
   const holdingOf = (e: StockEvent): Holding => {
-    const market = marketOf(e), symbol = e.symbol ?? '';
+    const market = marketOf(e), symbol = tickerOf(e.symbol), full = (e.symbol ?? '').trim().toUpperCase();
     const key = market + '|' + symbol;
     let h = holdings.get(key);
-    if (!h) { h = { market, symbol, shares: ZERO, costNative: ZERO, costThb: ZERO, freeShares: ZERO, costThbIncomplete: false }; holdings.set(key, h); }
+    if (!h) { h = { market, symbol, querySymbol: full, shares: ZERO, costNative: ZERO, costThb: ZERO, freeShares: ZERO, costThbIncomplete: false }; holdings.set(key, h); }
+    else if (full.includes(':') || !h.querySymbol.includes(':')) h.querySymbol = full;
     return h;
   };
   /** shares field for trades: missing → missing_amount, bad → bad_value; either way the event is skipped. */

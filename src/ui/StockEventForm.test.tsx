@@ -170,4 +170,18 @@ describe('StockEventForm', () => {
       expect(queryByLabelText('เรท (บาทต่อ 1 ดอลลาร์)')).not.toBeNull();
     });
   });
+
+  it('I6: the symbol is uppercased as typed and saved trimmed', async () => {
+    const { getByLabelText, getByText } = render(<StockEventForm />);
+    pick(getByLabelText('ชนิด'), 'buy');
+    pick(getByLabelText('วันที่'), '2026-12-15');
+    pick(getByLabelText('ตลาด'), 'US');
+    set(getByLabelText('ชื่อหุ้น'), ' nasdaq:aapl ');
+    expect((getByLabelText('ชื่อหุ้น') as HTMLInputElement).value).toBe(' NASDAQ:AAPL ');
+    set(getByLabelText('จำนวนหุ้น'), '1');
+    set(getByLabelText('ราคา'), '100');
+    fireEvent.click(getByText('บันทึก'));
+    await waitFor(() => expect(saveStockEvent).toHaveBeenCalledTimes(1));
+    expect(saveStockEvent.mock.calls[0][0].symbol).toBe('NASDAQ:AAPL');
+  });
 });

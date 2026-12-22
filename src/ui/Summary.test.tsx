@@ -31,7 +31,7 @@ beforeEach(() => {
     ev({ id: 'f1', kind: 'fx_buy', thb: '3500', usd: '100', rate: '35' }),
     ev({ id: 'b1', kind: 'buy', market: 'US', symbol: 'NASDAQ:AAPL', shares: '1', price: '50', amount: '50', date: '2026-12-11' }),
   ];
-  stocks.prices.value = { 'NASDAQ:AAPL': { price: '60', at: AT } };
+  stocks.prices.value = { AAPL: { price: '60', at: AT } };
   stocks.usdThb.value = { now: '36', at: AT };
 });
 afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals(); });

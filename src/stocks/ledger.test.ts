@@ -394,4 +394,29 @@ describe('computeLedger', () => {
     expect(l.holdings).toEqual([]);
     expect(l.warnings).toEqual([]);
   });
+
+  it('I6: NASDAQ:AAPL, AAPL and aapl are one US holding; no oversell; query symbol keeps the exchange', () => {
+    const l = computeLedger([
+      ev({ kind: 'buy', market: 'US', symbol: 'NASDAQ:AAPL', date: '2026-12-01', shares: '2', price: '100', rate: '35' }),
+      ev({ kind: 'buy', market: 'US', symbol: ' aapl ', date: '2026-12-02', shares: '1', price: '100', rate: '35' }),
+      ev({ kind: 'sell', market: 'US', symbol: 'AAPL', date: '2026-12-03', shares: '2.5', price: '110', rate: '35' }),
+    ], noRate);
+    expect(l.holdings).toHaveLength(1);
+    expect(l.holdings[0]).toMatchObject({ market: 'US', symbol: 'AAPL', querySymbol: 'NASDAQ:AAPL' });
+    expect(l.holdings[0].shares).toEqual(q('0.5'));
+    expect(codes(l)).not.toContain('oversell');
+    expect(l.realized[0].gainNative).not.toBeNull();
+    expect(l.realized[0].symbol).toBe('AAPL');
+  });
+
+  it('I6: query symbol is the most recent exchange-qualified spelling (NYSE:V stays NYSE:V); TH keeps its own', () => {
+    const l = computeLedger([
+      ev({ kind: 'buy', market: 'US', symbol: 'NYSE:V', date: '2026-12-01', shares: '1', price: '1', rate: '35' }),
+      ev({ kind: 'buy', market: 'US', symbol: 'v', date: '2026-12-02', shares: '1', price: '1', rate: '35' }),
+      ev({ kind: 'buy', market: 'TH', symbol: 'ptt', date: '2026-12-02', shares: '1', price: '1' }),
+      ev({ kind: 'buy', market: 'US', symbol: 'MSFT', date: '2026-12-02', shares: '1', price: '1', rate: '35' }),
+    ], noRate);
+    const by = Object.fromEntries(l.holdings.map(h => [h.market + '|' + h.symbol, h.querySymbol]));
+    expect(by).toEqual({ 'US|V': 'NYSE:V', 'TH|PTT': 'PTT', 'US|MSFT': 'MSFT' });
+  });
 });

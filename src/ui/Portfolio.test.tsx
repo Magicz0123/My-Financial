@@ -22,7 +22,7 @@ const usEvents = (): StockEvent[] => [
   ev({ id: 'b1', kind: 'buy', market: 'US', symbol: 'NASDAQ:AAPL', shares: '1', price: '50', amount: '50', date: '2026-12-11', createdAt: '2026-12-11T01:00:00Z' }),
 ];
 const setPrices = (at = '2026-12-21T03:05:00Z') => {
-  stocks.prices.value = { 'NASDAQ:AAPL': { price: '60', at } };
+  stocks.prices.value = { AAPL: { price: '60', at } };
   stocks.usdThb.value = { now: '36', at };
 };
 
@@ -55,7 +55,7 @@ describe('Portfolio', () => {
 
   it('uses a minus sign as text for a loss', () => {
     stockEvents.value = usEvents();
-    stocks.prices.value = { 'NASDAQ:AAPL': { price: '40', at: '2026-12-21T03:05:00Z' } };
+    stocks.prices.value = { AAPL: { price: '40', at: '2026-12-21T03:05:00Z' } };
     stocks.usdThb.value = { now: '34', at: '2026-12-21T03:05:00Z' };
     const { getByTestId } = render(<Portfolio />);
     expect(getByTestId('pf-gain').textContent).toContain('−฿');
@@ -94,8 +94,8 @@ describe('Portfolio', () => {
     stockEvents.value = usEvents();
     setPrices();
     const { getByTestId } = render(<Portfolio />);
-    const row = getByTestId('pf-row-NASDAQ:AAPL');
-    expect(row.textContent).toContain('NASDAQ:AAPL');
+    const row = getByTestId('pf-row-AAPL');
+    expect(row.querySelector('strong')!.textContent).toBe('AAPL');
     expect(row.textContent).toContain('US');
     expect(row.textContent).toContain('1.0000 หุ้น');
     expect(row.textContent).toContain('ต้นทุนเฉลี่ย 50.00');

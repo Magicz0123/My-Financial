@@ -57,7 +57,7 @@ export interface Core {
 export function checkForm(f: Form, opts: { requireFees?: boolean; wallets: Wallet[] }): Core {
   const errors: Record<string, string> = {};
   const missing: string[] = [];
-  const loose: Record<string, unknown> = { kind: f.kind || undefined, symbol: f.symbol.trim() || undefined, date: f.date || undefined, orderRef: f.orderRef.trim() || undefined };
+  const loose: Record<string, unknown> = { kind: f.kind || undefined, symbol: f.symbol.trim().toUpperCase() || undefined, date: f.date || undefined, orderRef: f.orderRef.trim() || undefined };
   const kind = isKind(f.kind) ? f.kind : null;
   const nums = kind ? numsFor(kind, f.market) : [];
   const out: Record<string, unknown> = {};
@@ -71,7 +71,7 @@ export function checkForm(f: Form, opts: { requireFees?: boolean; wallets: Walle
   }
   if (!kind) { missing.push(label('kind')); return { kind, out, loose, errors, missing }; }
   if (!f.date) missing.push(label('date')); else if (!realDate(f.date)) errors.date = t('siBadDate');
-  const sym = f.symbol.trim();
+  const sym = f.symbol.trim().toUpperCase();
   if (HAS_SYMBOL.includes(kind)) {
     if (!sym) missing.push(label('symbol')); else if (!SYMBOL_RE.test(sym)) errors.symbol = t('siBadSymbolIn');
     if (f.market !== 'US' && f.market !== 'TH') missing.push(label('market'));
@@ -91,7 +91,7 @@ export function checkForm(f: Form, opts: { requireFees?: boolean; wallets: Walle
 /** event พื้นฐานจากฟอร์มที่ตรวจแล้ว (ยังไม่ใส่ข้อมูลเสริมของสลิป เช่น promoFree/rate จากร่าง AI) */
 export function baseEvent(core: Core, f: Form, id: string, createdAt: string): Record<string, unknown> {
   const kind = core.kind as StockEventKind;
-  const sym = f.symbol.trim();
+  const sym = f.symbol.trim().toUpperCase();
   const event: Record<string, unknown> = { id, kind, date: f.date, createdAt, ...core.out };
   if (HAS_SYMBOL.includes(kind) && sym) event.symbol = sym;
   if (f.orderRef.trim()) event.orderRef = f.orderRef.trim();
@@ -161,7 +161,7 @@ export function StockFields({ prefix, f, errors, setField, wallets }: FieldsProp
                 <label class="field">{label('symbol')}
                   <input type="text" autoComplete="off" autoCapitalize="characters" value={f.symbol} aria-invalid={errors.symbol ? 'true' : undefined}
                     aria-describedby={errors.symbol ? errId('symbol') : undefined}
-                    onInput={(e) => setField('symbol', (e.currentTarget as HTMLInputElement).value)} />
+                    onInput={(e) => setField('symbol', (e.currentTarget as HTMLInputElement).value.toUpperCase())} />
                 </label>
                 {errors.symbol && <span id={errId('symbol')} class="error small" role="alert">{errors.symbol}</span>}
               </div>

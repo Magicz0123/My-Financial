@@ -33,7 +33,7 @@ function loadPriceCache(): PriceCache {
 }
 const cache0 = loadPriceCache();
 
-/** ราคาล่าสุดที่ได้ต่อสัญลักษณ์ (คีย์ = symbol ตามที่เก็บใน event) */
+/** ราคาล่าสุดที่ได้ต่อหุ้นที่ถือ (คีย์ = Holding.symbol: ชื่อหุ้นตัวใหญ่ ไม่มีตลาดนำหน้า เช่น 'AAPL') */
 export const prices = signal<Record<string, PricePoint>>(cache0.prices);
 /** USDTHB ปัจจุบันล่าสุดที่ได้ ({ now, at }) */
 export const usdThb = signal<{ now: Dec; at: string } | null>(cache0.usdThb ? { now: cache0.usdThb.price, at: cache0.usdThb.at } : null);
@@ -94,9 +94,9 @@ export function refreshPrices(now: Date = new Date()): Promise<void> {
 }
 
 async function doRefreshPrices(now: Date): Promise<void> {
-  const bySym = new Map<string, string>(); // query → key ที่เก็บ
+  const bySym = new Map<string, string>(); // query → key ที่เก็บ (= h.symbol ชื่อหุ้นไม่มีตลาดนำหน้า)
   for (const h of ledger.value.holdings) {
-    const qs = querySymbol(h.market, h.symbol);
+    const qs = querySymbol(h.market, h.querySymbol || h.symbol);
     if (SYMBOL_RE.test(qs)) bySym.set(qs, h.symbol);
   }
   const have = dailyRates.value;

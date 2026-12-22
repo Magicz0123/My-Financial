@@ -263,17 +263,17 @@ describe('stocks data layer', () => {
     expect(req.symbols.sort()).toEqual(['NASDAQ:AAPL', 'PTT:BKK']);
     expect(req.dates).toContain('2026-12-18');
     expect(req.dates).not.toContain('2026-12-20'); // fx_buy has a slip rate
-    expect(K.prices.value['NASDAQ:AAPL']).toEqual({ price: '190.5', at: '2026-12-21T03:00:00Z' });
+    expect(K.prices.value['AAPL']).toEqual({ price: '190.5', at: '2026-12-21T03:00:00Z' });
     expect(K.prices.value['PTT']?.price).toBe('34');
     expect(K.dailyRate('2026-12-18')).toBe('33.0');
 
     price = null;
     await K.refreshPrices();
-    expect(K.prices.value['NASDAQ:AAPL']).toEqual({ price: '190.5', at: '2026-12-21T03:00:00Z' });
+    expect(K.prices.value['AAPL']).toEqual({ price: '190.5', at: '2026-12-21T03:00:00Z' });
     expect(K.usdThb.value?.now).toBe('33.1');
 
     await boot(); // same localStorage, fresh modules
-    expect(K.prices.value['NASDAQ:AAPL']?.price).toBe('190.5');
+    expect(K.prices.value['AAPL']?.price).toBe('190.5');
     expect(K.dailyRate('2026-12-18')).toBe('33.0');
   });
 
@@ -293,7 +293,7 @@ describe('stocks data layer', () => {
     await K.refreshPrices(new Date('2026-12-21T05:00:00Z'));
     expect(calls.find((c) => c.action === 'prices').dates).toEqual(['2026-11-04', '2026-11-05']);
     // US buy with slip rate and no fx lot: ledger cost uses the slip rate without a daily date
-    expect(K.ledger.value.holdings.find((h) => h.symbol === 'NASDAQ:AAPL')!.costThb).toEqual({ n: 1700n, d: 1n });
+    expect(K.ledger.value.holdings.find((h) => h.symbol === 'AAPL')!.costThb).toEqual({ n: 1700n, d: 1n });
   });
 
   it('daily rates are cached only for dates 3+ days old; newer price `at` is never replaced by an older one', async () => {
@@ -308,8 +308,24 @@ describe('stocks data layer', () => {
     await K.refreshPrices(now);
     const second = calls.filter((c) => c.action === 'prices')[1];
     expect(second.dates).toEqual(['2026-12-20']); // 12-18 is 3 days old → cached; 12-20 re-fetched
-    expect(K.prices.value['NASDAQ:AAPL']).toEqual({ price: '200', at: '2026-12-21T05:00:00Z' });
+    expect(K.prices.value['AAPL']).toEqual({ price: '200', at: '2026-12-21T05:00:00Z' });
     expect(K.usdThb.value?.at).toBe('2026-12-21T05:00:00Z');
+  });
+
+  it('I6: three spellings are one holding; the price query uses NASDAQ:AAPL and maps back to the holding', async () => {
+    await K.saveStockEvent(ev({ id: 'a1', kind: 'buy', market: 'US', symbol: 'NASDAQ:AAPL', shares: '1', amount: '50', rate: '35', date: '2026-12-10' }));
+    await K.saveStockEvent(ev({ id: 'a2', kind: 'buy', market: 'US', symbol: 'aapl', shares: '1', amount: '50', rate: '35', date: '2026-12-11' }));
+    await K.saveStockEvent(ev({ id: 'a3', kind: 'sell', market: 'US', symbol: 'AAPL', shares: '1', amount: '60', rate: '35', date: '2026-12-12' }));
+    handler = (b) => ({ ok: true, prices: Object.fromEntries(b.symbols.map((s: string) => [s, { price: '70', at: '2026-12-21T03:00:00Z' }])),
+      usdThb: { now: '35', at: '2026-12-21T03:00:00Z' }, daily: {} });
+    await K.refreshPrices(new Date('2026-12-21T05:00:00Z'));
+    expect(calls.find((c) => c.action === 'prices').symbols).toEqual(['NASDAQ:AAPL']);
+    expect(K.prices.value['AAPL']).toEqual({ price: '70', at: '2026-12-21T03:00:00Z' });
+    const rows = K.portfolio.value.rows;
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ symbol: 'AAPL', lastPrice: '70' });
+    expect(rows[0].valueThb).toEqual({ n: 2450n, d: 1n });
+    expect(K.ledger.value.warnings.map((w) => w.code)).not.toContain('oversell');
   });
 
   it('refreshPrices is single-flight', async () => {
