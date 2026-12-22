@@ -275,7 +275,7 @@ describe('readSlips action', () => {
     b.run('setup()');
     b.call({ token: T, action: 'readSlips', images: [img('a')] });
     const c = b.fetchCalls[0];
-    expect(c.url).toContain('/models/gemini-2.5-flash:generateContent');
+    expect(c.url).toContain('/models/gemini-3.5-flash-lite:generateContent');
     expect(c.url).not.toContain('fake-key');
     expect(c.opts.headers['x-goog-api-key']).toBe('fake-key');
     expect(c.opts.muteHttpExceptions).toBe(true);

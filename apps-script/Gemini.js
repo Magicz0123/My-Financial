@@ -9,7 +9,7 @@ var SLIP_NUM_FIELDS = ['shares', 'price', 'amount', 'thb', 'usd', 'rate', 'commi
 var SLIP_TEXT_FIELDS = ['symbol', 'orderRef'];
 var SLIP_FEE_FIELDS = ['commission', 'vat', 'otherFee'];
 var SLIP_BUDGET_MS = 300 * 1000;
-var GEMINI_DEFAULT_MODEL = 'gemini-2.5-flash';
+var GEMINI_DEFAULT_MODEL = 'gemini-3.5-flash-lite';
 
 var SLIP_PROMPT = [
   'You read one Dime! brokerage slip image (Thai app). Return ONLY a JSON object matching the schema.',
