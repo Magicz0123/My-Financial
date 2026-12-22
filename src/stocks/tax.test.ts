@@ -162,3 +162,21 @@ describe('taxYear', () => {
     expect(taxYear(l, events, 2026).remittances.map((r) => r.eventId)).toEqual(['N', 'D']);
   });
 });
+
+describe('taxYear cost method', () => {
+  const events = [
+    ev({ kind: 'fx_buy', usd: '100', thb: '3200', rate: '32', rateSource: 'slip', date: '2026-01-02' }),
+    ev({ kind: 'fx_buy', usd: '100', thb: '3400', rate: '34', rateSource: 'slip', date: '2026-01-02' }),
+    ev({ kind: 'buy', ...AAPL, date: '2026-01-03', shares: '1', price: '100' }),
+    ev({ kind: 'buy', ...AAPL, date: '2026-01-04', shares: '1', price: '100' }),
+    ev({ kind: 'sell', ...AAPL, date: '2026-01-05', shares: '1', price: '110', rate: '35', rateSource: 'slip' }),
+  ];
+  it('realized gains follow the chosen method (default average)', () => {
+    const l = computeLedger(events, noRate);
+    expect(taxYear(l, events, 2026).realizedUS.gainThb).toEqual(q(550));
+    const f = taxYear(l, events, 2026, undefined, 'fifo');
+    expect(f.method).toBe('fifo');
+    expect(f.realizedUS.gainThb).toEqual(q(650));
+    expect(f.realizedUS.rows[0].gainThb).toEqual(q(650));
+  });
+});

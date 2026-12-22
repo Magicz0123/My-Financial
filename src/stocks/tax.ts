@@ -1,6 +1,6 @@
 import type { DateStr } from '../core/types';
 import type { Dec, Q, StockEvent } from './types';
-import type { DividendRow, Ledger, Realized } from './ledger';
+import { realizedAs, type CostMethod, type DividendRow, type Ledger, type Realized } from './ledger';
 import { q, add, sub, mul, div, isZero } from './num';
 
 /** Display-only tax facts for one calendar year (Asia/Bangkok dates). Never computes tax owed. Exact fractions, no rounding. */
@@ -11,6 +11,8 @@ export interface RemittancePart { source: 'dividend' | 'sale' | 'unused_usd'; pr
 export interface Remittance { eventId: string; date: DateStr; thb: Q | null; parts: RemittancePart[]; incomplete: boolean }
 export interface TaxYear {
   year: number; month?: number;
+  /** Cost method used for realized stock gains (and the sale principal of remittances). */
+  method: CostMethod;
   dividendsUS: DividendBlock; dividendsTH: DividendBlock;
   realizedUS: RealizedBlock; realizedTH: RealizedBlock & { note: 'generally_exempt' };
   fxGainThb: Line; freeSharesThb: Line; feesThb: Line;
@@ -30,7 +32,8 @@ function sumKnown(xs: (Q | null)[]): Line {
   return { total, incomplete };
 }
 
-export function taxYear(ledger: Ledger, events: StockEvent[], year: number, month?: number): TaxYear {
+export function taxYear(ledger: Ledger, events: StockEvent[], year: number, month?: number, method: CostMethod = 'avg'): TaxYear {
+  const realizedRows = ledger.realized.map(r => realizedAs(r, method));
   const inYear = (d: DateStr, y: number) => inPeriod(d, y, month);
   const evById = new Map(events.filter(e => !e.deleted).map(e => [e.id, e]));
   const warned = (id: string, code: string) => ledger.warnings.some(w => w.eventId === id && w.code === code);
@@ -42,7 +45,7 @@ export function taxYear(ledger: Ledger, events: StockEvent[], year: number, mont
     return { grossThb: g.total, whtThb: w.total, netThb: n.total, incomplete: g.incomplete || w.incomplete || n.incomplete, rows };
   };
   const realizedBlock = (market: 'US' | 'TH'): RealizedBlock => {
-    const rows = ledger.realized.filter(r => r.market === market && inYear(r.date, year));
+    const rows = realizedRows.filter(r => r.market === market && inYear(r.date, year));
     const s = sumKnown(rows.map(r => r.gainThb));
     return { gainThb: s.total, incomplete: s.incomplete, rows };
   };
@@ -80,7 +83,7 @@ export function taxYear(ledger: Ledger, events: StockEvent[], year: number, mont
       if (source === 'dividend') {
         g.gainThb = add(g.gainThb, share);
       } else if (source === 'sale') {
-        const r = ledger.realized.find(x => x.eventId === lot.sourceId);
+        const r = realizedRows.find(x => x.eventId === lot.sourceId);
         if (!cost || !r || isZero(r.proceedsNative) || !r.gainNative) { g.incomplete = true; continue; }
         const principal = div(mul(cost, r.costNative), r.proceedsNative);
         g.principalThb = add(g.principalThb, principal);
@@ -101,7 +104,7 @@ export function taxYear(ledger: Ledger, events: StockEvent[], year: number, mont
     .map(e => { const thb = tryQ(e.thb); return { eventId: e.id, date: e.date, thb, incomplete: thb === null }; });
 
   return {
-    year, ...(month !== undefined ? { month } : {}),
+    year, ...(month !== undefined ? { month } : {}), method,
     dividendsUS: dividendBlock('US'), dividendsTH: dividendBlock('TH'),
     realizedUS: realizedBlock('US'), realizedTH: { ...realizedBlock('TH'), note: 'generally_exempt' },
     fxGainThb: fxGain, freeSharesThb, feesThb: { total: fees, incomplete: feesIncomplete },
