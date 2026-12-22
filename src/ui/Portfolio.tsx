@@ -44,6 +44,7 @@ function Holding({ row, now }: { row: PortfolioRow; now: Date }) {
   const p = prices.value[row.symbol];
   const needsManual = !p || isPriceStale(p.at, now);
   const us = row.market === 'US';
+  const thManual = row.market === 'TH' && needsManual; // หุ้นไทยดึงราคาเองไม่ได้: ช่องกรอกขึ้นเลย
   const cur = us ? 'USD' : 'บาท';
   const save = () => {
     if (!setManualPrice(row.symbol, text)) { setErr(t('pfManualBad')); return; }
@@ -73,8 +74,9 @@ function Holding({ row, now }: { row: PortfolioRow; now: Date }) {
         </p>
       )}
       {p && needsManual && <p class="small" style={{ color: 'var(--warn)' }}>{t('pfPriceStale')}</p>}
-      {needsManual && !editing && <button type="button" class="btn-quiet" onClick={() => setEditing(true)}>{t('pfManualPrice')}</button>}
-      {editing && (
+      {thManual && <p class="small muted">{t('pfThManualNote')}</p>}
+      {needsManual && !thManual && !editing && <button type="button" class="btn-quiet" onClick={() => setEditing(true)}>{t('pfManualPrice')}</button>}
+      {(editing || thManual) && (
         <div class="fieldwrap">
           <label class="field">{t('pfManualLabel', row.symbol)}
             <input type="text" inputMode="decimal" autoComplete="off" value={text} aria-invalid={err ? 'true' : undefined}
@@ -83,7 +85,7 @@ function Holding({ row, now }: { row: PortfolioRow; now: Date }) {
           {err && <span class="error small" role="alert">{err}</span>}
           <div class="qa-chips">
             <button type="button" class="btn" onClick={save}>{t('pfManualSave')}</button>
-            <button type="button" class="btn-quiet" onClick={() => { setEditing(false); setErr(''); }}>{t('pfManualCancel')}</button>
+            {!thManual && <button type="button" class="btn-quiet" onClick={() => { setEditing(false); setErr(''); }}>{t('pfManualCancel')}</button>}
           </div>
         </div>
       )}

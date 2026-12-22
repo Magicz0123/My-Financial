@@ -427,6 +427,7 @@ export const th = {
   pfManualSave: 'บันทึกราคา',
   pfManualBad: 'ราคาไม่ถูกต้อง (ต้องมากกว่า 0)',
   pfManualCancel: 'ยกเลิก',
+  pfThManualNote: 'หุ้นไทยต้องกรอกราคาเอง (ระบบดึงราคาหุ้นไทยอัตโนมัติไม่ได้)',
   pfPricesError: 'ดึงราคาล่าสุดไม่สำเร็จ แสดงราคาล่าสุดที่เคยได้',
   pfRefresh: 'ดึงราคาใหม่',
   pfIncompleteTitle: 'ไม่ครบ — ตัวเลขด้านบนยังไม่รวมบางส่วน',

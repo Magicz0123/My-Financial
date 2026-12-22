@@ -68,8 +68,6 @@ const SYMBOL_RE = /^[A-Za-z0-9:._-]{1,32}$/;
 const MAX_SYMBOLS = 50;
 const MAX_DATES = 200;
 const isDec = (v: unknown): v is Dec => typeof v === 'string' && /^-?\d+(\.\d+)?$/.test(v);
-/** สัญลักษณ์ที่ส่งให้ GOOGLEFINANCE: หุ้นไทย (ไม่มีตลาดนำหน้า) → 'SYMBOL:BKK' (สเปก 6) */
-const querySymbol = (market: string, symbol: string) => (market === 'TH' && !symbol.includes(':') ? `${symbol}:BKK` : symbol);
 const hasSlipRate = (e: StockEvent) => { try { return !!e.rate && q(e.rate).n > 0n; } catch { return false; } };
 const USD_KINDS: StockEvent['kind'][] = ['buy', 'sell', 'dividend', 'free_share'];
 /** event นี้ต้องใช้เรทรายวันไหม: เกี่ยวกับดอลลาร์ (หุ้น US หรือแลกเงิน) และไม่มีเรทบนสลิป */
@@ -85,7 +83,7 @@ const settledBefore = (now: Date): DateStr => {
 const newer = (prev: { at: string } | null | undefined, at: string) => !prev || at >= prev.at;
 
 /**
- * ดึงราคาหุ้นที่ถืออยู่ + USDTHB ปัจจุบัน + เรทรายวันของทุกวันที่มีรายการที่ไม่มีเรทบนสลิป (ที่ยังไม่มีในเครื่อง)
+ * ดึงราคาหุ้น US ที่ถืออยู่ (หุ้นไทยกรอกราคาเอง) + USDTHB ปัจจุบัน + เรทรายวันของทุกวันที่มีรายการที่ไม่มีเรทบนสลิป (ที่ยังไม่มีในเครื่อง)
  * ค่าที่ได้เป็น null (#N/A ฯลฯ) → คงราคาดีล่าสุดไว้. ไม่ throw: ข้อผิดพลาดไปที่ pricesError
  */
 let pricing: Promise<void> | null = null;
@@ -96,7 +94,8 @@ export function refreshPrices(now: Date = new Date()): Promise<void> {
 async function doRefreshPrices(now: Date): Promise<void> {
   const bySym = new Map<string, string>(); // query → key ที่เก็บ (= h.symbol ชื่อหุ้นไม่มีตลาดนำหน้า)
   for (const h of ledger.value.holdings) {
-    const qs = querySymbol(h.market, h.querySymbol || h.symbol);
+    if (h.market === 'TH') continue; // GOOGLEFINANCE ไม่มีราคาหุ้นไทย (#N/A เสมอ): ไม่ขอ, ใช้ราคาที่กรอกเองเท่านั้น
+    const qs = h.querySymbol || h.symbol;
     if (SYMBOL_RE.test(qs)) bySym.set(qs, h.symbol);
   }
   const have = dailyRates.value;

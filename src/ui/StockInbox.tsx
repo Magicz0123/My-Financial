@@ -118,6 +118,16 @@ export function StockInbox() {
 
   const analyses = items.map(analyze);
 
+  // การ์ดที่เปิดมาพร้อมชนิด US + วันที่ + เรทว่าง → เติมเรทของวันนั้นเลย (ครั้งเดียวต่อใบ; หลังจากนั้นเติมตามที่ผู้ใช้แก้ช่อง)
+  const opened = useRef(new Set<string>());
+  useEffect(() => {
+    for (const it of items) {
+      if (opened.current.has(it.id)) continue;
+      opened.current.add(it.id);
+      prefillDailyRate('date', formOf(it), apply(it));
+    }
+  });
+
   async function guarded(fn: () => Promise<void>, errText: string) {
     if (busyRef.current) return;
     busyRef.current = true; setBusy(true); setError(''); setInfo('');

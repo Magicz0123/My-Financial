@@ -156,7 +156,8 @@ describe('Portfolio', () => {
   it('offers manual price when missing or older than 1 business day, and stores it as manual', () => {
     stockEvents.value = [ev({ id: 'b', kind: 'buy', market: 'TH', symbol: 'PTT', shares: '100', price: '34', amount: '3400' })];
     const { getByText, getByLabelText, getByTestId, queryByText } = render(<Portfolio />);
-    fireEvent.click(getByText('กรอกราคาเอง'));
+    getByText('หุ้นไทยต้องกรอกราคาเอง (ระบบดึงราคาหุ้นไทยอัตโนมัติไม่ได้)');
+    expect(queryByText('กรอกราคาเอง')).toBeNull(); // ช่องกรอกขึ้นเลย ไม่ต้องกดปุ่ม
     fireEvent.input(getByLabelText('ราคาของ PTT'), { target: { value: 'abc' } });
     fireEvent.click(getByText('บันทึกราคา'));
     getByText('ราคาไม่ถูกต้อง (ต้องมากกว่า 0)');
@@ -168,18 +169,30 @@ describe('Portfolio', () => {
     expect(row.textContent).toContain('(กรอกเอง)');
     expect(row.textContent).toContain('ราคา ณ 12:00');
     expect(queryByText('ราคาเก่ากว่า 1 วันทำการ')).toBeNull();
+    expect(queryByText('หุ้นไทยต้องกรอกราคาเอง (ระบบดึงราคาหุ้นไทยอัตโนมัติไม่ได้)')).toBeNull();
+    expect(queryByText('บันทึกราคา')).toBeNull();
+  });
+
+  it('US holding without a price still needs the button first (no inline input, no Thai note)', () => {
+    stockEvents.value = [ev({ id: 'u', kind: 'buy', market: 'US', symbol: 'NASDAQ:AAPL', shares: '1', price: '100', amount: '100', rate: '35' })];
+    const { getByText, queryByLabelText, queryByText } = render(<Portfolio />);
+    expect(queryByLabelText('ราคาของ AAPL')).toBeNull();
+    expect(queryByText('หุ้นไทยต้องกรอกราคาเอง (ระบบดึงราคาหุ้นไทยอัตโนมัติไม่ได้)')).toBeNull();
+    fireEvent.click(getByText('กรอกราคาเอง'));
+    expect(queryByLabelText('ราคาของ AAPL')).not.toBeNull();
   });
 
   it('weekend gap is not stale (Fri → Mon) but Thu → Mon is', () => {
     stockEvents.value = [ev({ id: 'b', kind: 'buy', market: 'TH', symbol: 'PTT', shares: '1', price: '34', amount: '34' })];
     stocks.prices.value = { PTT: { price: '34', at: '2026-12-18T09:00:00Z' } }; // ศุกร์
     const a = render(<Portfolio />);
-    expect(a.queryByText('กรอกราคาเอง')).toBeNull();
+    expect(a.queryByLabelText('ราคาของ PTT')).toBeNull();
     a.unmount();
     stocks.prices.value = { PTT: { price: '34', at: '2026-12-17T09:00:00Z' } }; // พฤหัส
     const b = render(<Portfolio />);
     b.getByText('ราคาเก่ากว่า 1 วันทำการ');
-    b.getByText('กรอกราคาเอง');
+    b.getByLabelText('ราคาของ PTT'); // TH เก่า → ช่องกรอกขึ้นเลย
+    b.getByText('หุ้นไทยต้องกรอกราคาเอง (ระบบดึงราคาหุ้นไทยอัตโนมัติไม่ได้)');
   });
 
   it('shows ledger warnings in Thai with the event date', () => {

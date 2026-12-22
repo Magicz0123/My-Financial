@@ -81,15 +81,23 @@ describe('stocks data layer', () => {
   });
 
   it('manual price: older fetched price keeps it; newer fetched price replaces it and drops source', async () => {
-    await K.saveStockEvent(ev({ id: 'b2', kind: 'buy', market: 'TH', symbol: 'PTT', shares: '100', amount: '3400', date: '2026-12-19' }));
-    expect(K.setManualPrice('PTT', '40', new Date('2026-12-21T05:00:00Z'))).toBe(true);
-    expect(K.prices.value.PTT).toEqual({ price: '40', at: '2026-12-21T05:00:00.000Z', source: 'manual' });
-    handler = () => ({ ok: true, prices: { 'PTT:BKK': { price: '34', at: '2026-12-18T09:00:00Z' } }, usdThb: null, daily: {} });
+    await K.saveStockEvent(ev({ id: 'b2', kind: 'buy', market: 'US', symbol: 'NASDAQ:AAPL', shares: '1', amount: '150', rate: '35', date: '2026-12-19' }));
+    expect(K.setManualPrice('AAPL', '200', new Date('2026-12-21T05:00:00Z'))).toBe(true);
+    expect(K.prices.value.AAPL).toEqual({ price: '200', at: '2026-12-21T05:00:00.000Z', source: 'manual' });
+    handler = () => ({ ok: true, prices: { 'NASDAQ:AAPL': { price: '190', at: '2026-12-18T09:00:00Z' } }, usdThb: null, daily: {} });
     await K.refreshPrices(new Date('2026-12-21T05:00:00Z'));
-    expect(K.prices.value.PTT).toMatchObject({ price: '40', source: 'manual' });
-    handler = () => ({ ok: true, prices: { 'PTT:BKK': { price: '41', at: '2026-12-21T06:00:00Z' } }, usdThb: null, daily: {} });
+    expect(K.prices.value.AAPL).toMatchObject({ price: '200', source: 'manual' });
+    handler = () => ({ ok: true, prices: { 'NASDAQ:AAPL': { price: '201', at: '2026-12-21T06:00:00Z' } }, usdThb: null, daily: {} });
     await K.refreshPrices(new Date('2026-12-21T06:30:00Z'));
-    expect(K.prices.value.PTT).toEqual({ price: '41', at: '2026-12-21T06:00:00Z' });
+    expect(K.prices.value.AAPL).toEqual({ price: '201', at: '2026-12-21T06:00:00Z' });
+  });
+
+  it('Thai holdings are never requested from the backend and a stray TH price is ignored', async () => {
+    await K.saveStockEvent(ev({ id: 'b2', kind: 'buy', market: 'TH', symbol: 'PTT', shares: '100', amount: '3400', date: '2026-12-19' }));
+    handler = () => ({ ok: true, prices: { 'PTT:BKK': { price: '34', at: '2026-12-21T03:00:00Z' }, PTT: { price: '35', at: '2026-12-21T03:00:00Z' } }, usdThb: null, daily: {} });
+    await K.refreshPrices(new Date('2026-12-21T05:00:00Z'));
+    expect(calls.find((c) => c.action === 'prices').symbols).toEqual([]);
+    expect(K.prices.value.PTT).toBeUndefined();
   });
 
   it('setManualPrice rejects 0, negative and garbage and leaves prices untouched', () => {
@@ -260,11 +268,11 @@ describe('stocks data layer', () => {
     });
     await K.refreshPrices();
     const req = calls.find((c) => c.action === 'prices');
-    expect(req.symbols.sort()).toEqual(['NASDAQ:AAPL', 'PTT:BKK']);
+    expect(req.symbols).toEqual(['NASDAQ:AAPL']); // หุ้นไทยไม่ขอจาก backend
     expect(req.dates).toContain('2026-12-18');
     expect(req.dates).not.toContain('2026-12-20'); // fx_buy has a slip rate
     expect(K.prices.value['AAPL']).toEqual({ price: '190.5', at: '2026-12-21T03:00:00Z' });
-    expect(K.prices.value['PTT']?.price).toBe('34');
+    expect(K.prices.value['PTT']).toBeUndefined();
     expect(K.dailyRate('2026-12-18')).toBe('33.0');
 
     price = null;

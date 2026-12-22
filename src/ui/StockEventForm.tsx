@@ -1,4 +1,4 @@
-import { useRef, useState } from 'preact/hooks';
+import { useEffect, useRef, useState } from 'preact/hooks';
 import { isDuplicate, saveStockEvent } from '../data/stocks';
 import { state, stockEvents } from '../data/store';
 import type { StockEvent } from '../stocks/types';
@@ -36,6 +36,8 @@ export function StockEventForm({ id }: { id?: string }) {
   const [error, setError] = useState('');
   const busyRef = useRef(false);
   const wallets = (state.value?.wallets ?? []).filter((w) => w.role === 'normal' && !w.archived);
+  // เปิดฟอร์มมาพร้อมชนิด US + วันที่ + เรทว่าง → เติมเรทของวันนั้นเลย (ไม่ต้องรอผู้ใช้แก้ช่อง)
+  useEffect(() => { prefillDailyRate('date', f, setF); }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (id && !orig) {
     return (

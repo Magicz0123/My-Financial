@@ -225,6 +225,26 @@ describe('StockEventForm', () => {
     expect(saveStockEvent.mock.calls[0][0]).toMatchObject({ kind: 'dividend', rate: '35.01', rateSource: 'daily', estimated: true });
   });
 
+  it('opening the edit form of a US buy with a date and no rate prefills that day\'s rate (daily + estimated)', async () => {
+    fetchDailyRate.mockImplementation(async () => '34.9');
+    stockEvents.value = [...stockEvents.value, ev({ id: 'u0', kind: 'buy', market: 'US', symbol: 'AAPL', shares: '1', price: '100', date: '2026-12-15' })];
+    const { getByLabelText, getByText } = render(<StockEventForm id="u0" />);
+    await waitFor(() => expect((getByLabelText('เรท (บาทต่อ 1 ดอลลาร์)') as HTMLInputElement).value).toBe('34.9'));
+    expect(fetchDailyRate).toHaveBeenCalledWith('2026-12-15');
+    fireEvent.click(getByText('บันทึก'));
+    await waitFor(() => expect(saveStockEvent).toHaveBeenCalledTimes(1));
+    expect(saveStockEvent.mock.calls[0][0]).toMatchObject({ rate: '34.9', rateSource: 'daily', estimated: true });
+  });
+
+  it('opening the edit form with a slip rate, or a TH buy, does not fetch a rate', async () => {
+    stockEvents.value = [...stockEvents.value, ev({ id: 'u1', kind: 'buy', market: 'US', symbol: 'AAPL', shares: '1', price: '100', rate: '35', rateSource: 'slip' })];
+    render(<StockEventForm id="u1" />);
+    cleanup();
+    render(<StockEventForm id="b1" />);
+    await Promise.resolve();
+    expect(fetchDailyRate).not.toHaveBeenCalled();
+  });
+
   it('rate fetch failure shows a message; a buy without a reference number saves', async () => {
     const { getByLabelText, getByText, findByText } = render(<StockEventForm />);
     pick(getByLabelText('ชนิด'), 'buy');

@@ -352,6 +352,20 @@ describe('StockInbox', () => {
     expect(confirmInbox.mock.calls[0][1]).toMatchObject({ rate: '34.567', rateSource: 'daily', estimated: true });
   });
 
+  it('a review card that opens with US kind, date and empty rate prefills that day\'s rate', async () => {
+    fetchDailyRate.mockImplementation(async () => '34.567');
+    stockInbox.value = [item('a', buy({ rate: undefined })), item('b', buy({ orderRef: 'R2', rate: '33' })), item('c', buy({ orderRef: 'R3', market: 'TH', symbol: 'PTT', rate: undefined }))];
+    render(<StockInbox />);
+    const s = within(section(1));
+    await waitFor(() => expect((s.getByLabelText('เรท (บาทต่อ 1 ดอลลาร์)') as HTMLInputElement).value).toBe('34.567'));
+    expect(fetchDailyRate).toHaveBeenCalledTimes(1); // เฉพาะใบ a: b มีเรทแล้ว, c เป็นหุ้นไทย
+    expect(fetchDailyRate).toHaveBeenCalledWith('2026-12-18');
+    s.getByText('เรทของวันนั้นจากชีต (ประมาณ — แก้ได้)');
+    fireEvent.click(s.getByText('ยืนยันรายการนี้'));
+    await waitFor(() => expect(confirmInbox).toHaveBeenCalledTimes(1));
+    expect(confirmInbox.mock.calls[0][1]).toMatchObject({ rate: '34.567', rateSource: 'daily', estimated: true });
+  });
+
   it('typing an own rate over the prefilled one saves rateSource slip', async () => {
     fetchDailyRate.mockImplementation(async () => '34.567');
     stockInbox.value = [item('a', buy({ date: undefined }))];
