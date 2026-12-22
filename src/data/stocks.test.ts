@@ -419,3 +419,66 @@ describe('IndexedDB upgrade blocking', () => {
     expect(S.state.value).not.toBeNull();
   });
 });
+
+describe('live fix: slip previews', () => {
+  const b64 = (s: string) => Buffer.from(s).toString('base64');
+  const hex = async (s: string) => (await import('node:crypto')).createHash('sha256').update(s).digest('hex');
+
+  it('saves a local-only preview keyed by the SHA-256 of the exact bytes sent (= backend imageHash)', async () => {
+    const resize = async (f: File) => ({ mime: 'image/jpeg', base64: b64('bytes-' + f.name) });
+    const preview = vi.fn(async (f: File) => 'data:image/jpeg;base64,' + b64('small-' + f.name));
+    handler = (b) => ({ ok: true, items: b.images.map((im: any, i: number) => inbox('p' + i + im.base64)) });
+    const files = [new File(['x'], 'one.jpg'), new File(['y'], 'two.jpg')];
+    await K.uploadSlips(files, { resize, preview, sleep: async () => undefined });
+    const h1 = await hex('bytes-one.jpg'), h2 = await hex('bytes-two.jpg');
+    expect((await S.getSlipPreview(h1))?.dataUrl).toBe('data:image/jpeg;base64,' + b64('small-one.jpg'));
+    expect((await S.getSlipPreview(h2))?.dataUrl).toBe('data:image/jpeg;base64,' + b64('small-two.jpg'));
+    expect(K.slipUploadInfo.value[h2]).toEqual({ name: 'two.jpg', index: 2, total: 2 });
+    expect(S.outboxCount.value).toBe(0); // previews are never queued for sync
+    const raw = await openDB('fin');
+    expect(raw.version).toBe(3);
+    expect(raw.objectStoreNames.contains('slip_previews')).toBe(true);
+    raw.close();
+  });
+
+  it('a failing preview generator does not break the upload', async () => {
+    const resize = async (f: File) => ({ mime: 'image/jpeg', base64: b64(f.name) });
+    handler = (b) => ({ ok: true, items: b.images.map((im: any) => inbox('q' + im.base64)) });
+    const out = await K.uploadSlips([new File(['x'], 'a.jpg')], { resize, preview: async () => { throw new Error('nope'); }, sleep: async () => undefined });
+    expect(out).toHaveLength(1);
+    expect(await S.getSlipPreview(await hex('a.jpg'))).toBeUndefined();
+  });
+
+  it('discardLocal clears previews', async () => {
+    await S.saveSlipPreview({ hash: 'h1', dataUrl: 'data:,x', createdAt: 'now' });
+    await S.discardLocal();
+    expect(await S.getSlipPreview('h1')).toBeUndefined();
+  });
+});
+
+describe('live fix: daily rate for a date', () => {
+  it('uses the dailyRates cache without calling the API', async () => {
+    K.dailyRates.value = { '2026-12-01': '33.1' };
+    expect(await K.fetchDailyRate('2026-12-01')).toBe('33.1');
+    expect(calls.filter((c) => c.action === 'prices')).toHaveLength(0);
+  });
+
+  it('otherwise asks the backend prices action for that one date and caches it', async () => {
+    handler = (b) => (b.action === 'prices' ? { ok: true, prices: {}, usdThb: null, daily: { [b.dates[0]]: '34.567' } } : { ok: false });
+    expect(await K.fetchDailyRate('2026-11-05')).toBe('34.567');
+    const c = calls.filter((x) => x.action === 'prices');
+    expect(c).toHaveLength(1);
+    expect(c[0]).toMatchObject({ symbols: [], dates: ['2026-11-05'] });
+    expect(K.dailyRates.value['2026-11-05']).toBe('34.567');
+  });
+
+  it('null / failure / bad date -> null', async () => {
+    handler = () => ({ ok: true, prices: {}, usdThb: null, daily: { '2026-11-06': null } });
+    expect(await K.fetchDailyRate('2026-11-06')).toBeNull();
+    handler = () => ({ ok: false, error: 'busy' });
+    expect(await K.fetchDailyRate('2026-11-07')).toBeNull();
+    const n = calls.length;
+    expect(await K.fetchDailyRate('2026-13-40')).toBeNull();
+    expect(calls.length).toBe(n);
+  });
+});

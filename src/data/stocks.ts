@@ -7,7 +7,7 @@ import { portfolioSummary } from '../stocks/portfolio';
 import { parseDec, q, qToDecExact, toSatangForBudget } from '../stocks/num';
 import { t } from '../ui/strings';
 import { callApi } from './api';
-import { putFromServer, save, saveTx, state, stockEvents, stockInbox } from './store';
+import { putFromServer, save, saveSlipPreview, saveTx, state, stockEvents, stockInbox } from './store';
 
 export { stockEvents, stockInbox };
 
@@ -130,6 +130,34 @@ async function doRefreshPrices(now: Date): Promise<void> {
   }
 }
 
+const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+const realDay = (v: string) => {
+  if (!DATE_RE.test(v)) return false;
+  const [y, m, d] = v.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  return dt.getUTCFullYear() === y && dt.getUTCMonth() === m - 1 && dt.getUTCDate() === d;
+};
+
+/**
+ * เรท USD/THB ของวันนั้นจากชีต (ใช้เติมช่องเรทในฟอร์ม): มีในเครื่องแล้วใช้เลย ไม่มีก็ถาม action 'prices' ด้วยวันที่เดียว
+ * ได้ค่าแล้วเก็บลง dailyRates. ไม่ได้ (null/#N/A/เน็ตหลุด/วันที่ผิด) → null ไม่ throw
+ */
+export async function fetchDailyRate(date: DateStr): Promise<Dec | null> {
+  if (!realDay(date)) return null;
+  const have = dailyRates.value[date];
+  if (isDec(have)) return have;
+  try {
+    const res = await callApi('prices', { symbols: [], dates: [date] });
+    const v = (res.daily ?? {})[date];
+    if (!isDec(v)) return null;
+    dailyRates.value = { ...dailyRates.value, [date]: v };
+    persistPrices();
+    return v;
+  } catch {
+    return null;
+  }
+}
+
 /* ---------- รายการหุ้น / รอตรวจ ---------- */
 
 /**
@@ -225,11 +253,20 @@ export function isDuplicate(draft: Partial<StockEvent>, selfId: string | undefin
 /* ---------- อัปโหลดสลิป ---------- */
 
 export interface SlipImage { mime: string; base64: string }
-export interface UploadDeps { resize?: (f: File) => Promise<SlipImage>; sleep?: (ms: number) => Promise<void> }
+export interface UploadDeps {
+  resize?: (f: File) => Promise<SlipImage>;
+  /** รูปย่อสำหรับดูในเครื่อง (data URL); null = ไม่มี */
+  preview?: (f: File, sent: SlipImage) => Promise<string | null>;
+  sleep?: (ms: number) => Promise<void>;
+}
+/** ข้อมูลของสลิปที่อัปโหลดในรอบนี้ (คีย์ = imageHash): ชื่อไฟล์และลำดับ — อยู่ในหน่วยความจำเท่านั้น */
+export interface SlipUploadInfo { name: string; index: number; total: number }
+export const slipUploadInfo = signal<Record<string, SlipUploadInfo>>({});
 
 const BATCH = 4; // = SLIP_MAX_IMAGES ของ backend
 const ATTEMPTS = 3;
 const MAX_SIDE = 1600;
+const PREVIEW_SIDE = 900;
 const ALLOWED = ['image/jpeg', 'image/png', 'image/webp', 'image/heic', 'image/heif'];
 
 function blobToBase64(b: Blob): Promise<string> {
@@ -241,25 +278,59 @@ function blobToBase64(b: Blob): Promise<string> {
   });
 }
 
+/** ย่อเป็น JPEG ด้านยาวสุด ≤ maxSide. ถอดรูปไม่ได้ → throw */
+async function scaleJpeg(f: File, maxSide: number, quality: number): Promise<Blob> {
+  const bmp = await createImageBitmap(f);
+  const k = Math.min(1, maxSide / Math.max(bmp.width, bmp.height));
+  const w = Math.max(1, Math.round(bmp.width * k)), h = Math.max(1, Math.round(bmp.height * k));
+  const canvas = document.createElement('canvas');
+  canvas.width = w; canvas.height = h;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) throw new Error('no_canvas');
+  ctx.drawImage(bmp, 0, 0, w, h);
+  bmp.close?.();
+  const blob = await new Promise<Blob | null>((res) => canvas.toBlob(res, 'image/jpeg', quality));
+  if (!blob) throw new Error('encode_failed');
+  return blob;
+}
+
 /** ย่อรูปฝั่งเครื่อง: ด้านยาวสุด ≤ 1600 px, JPEG คุณภาพ 0.8. ถอดรูปไม่ได้ (เช่น HEIC บางเบราว์เซอร์) → ส่งไฟล์เดิม */
 export async function resizeImage(f: File): Promise<SlipImage> {
   try {
-    const bmp = await createImageBitmap(f);
-    const k = Math.min(1, MAX_SIDE / Math.max(bmp.width, bmp.height));
-    const w = Math.max(1, Math.round(bmp.width * k)), h = Math.max(1, Math.round(bmp.height * k));
-    const canvas = document.createElement('canvas');
-    canvas.width = w; canvas.height = h;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) throw new Error('no_canvas');
-    ctx.drawImage(bmp, 0, 0, w, h);
-    bmp.close?.();
-    const blob = await new Promise<Blob | null>((res) => canvas.toBlob(res, 'image/jpeg', 0.8));
-    if (!blob) throw new Error('encode_failed');
-    return { mime: 'image/jpeg', base64: await blobToBase64(blob) };
+    return { mime: 'image/jpeg', base64: await blobToBase64(await scaleJpeg(f, MAX_SIDE, 0.8)) };
   } catch {
     const mime = ALLOWED.includes(f.type) ? f.type : 'image/jpeg';
     return { mime, base64: await blobToBase64(f) };
   }
+}
+
+/** รูปย่อสำหรับดูในเครื่อง: JPEG ด้านยาวสุด ≤ 900 px คุณภาพ 0.7; ถอดรูปไม่ได้ → ใช้รูปที่ส่งไป */
+export async function makePreview(f: File, sent: SlipImage): Promise<string | null> {
+  try {
+    return 'data:image/jpeg;base64,' + await blobToBase64(await scaleJpeg(f, PREVIEW_SIDE, 0.7));
+  } catch {
+    return `data:${sent.mime};base64,${sent.base64}`;
+  }
+}
+
+/** SHA-256 (hex) ของไบต์ที่ส่งจริง = imageHash ของ backend (hexSha256_ ของ Utilities.base64Decode) */
+export async function slipHash(base64: string): Promise<string> {
+  const bin = atob(base64);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  const d = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
+  return Array.from(d, (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+/** เก็บรูปย่อ + ชื่อไฟล์/ลำดับของสลิปใบนี้; พลาดตรงไหนก็ข้าม (ไม่ทำให้การอัปโหลดล้ม) */
+async function rememberSlip(f: File, img: SlipImage, index: number, total: number, preview: NonNullable<UploadDeps['preview']>) {
+  let hash: string;
+  try { hash = await slipHash(img.base64); } catch { return; }
+  slipUploadInfo.value = { ...slipUploadInfo.value, [hash]: { name: f.name, index, total } };
+  try {
+    const dataUrl = await preview(f, img);
+    if (dataUrl) await saveSlipPreview({ hash, dataUrl, createdAt: nowIso() });
+  } catch { /* ไม่มีรูปย่อก็ได้ */ }
 }
 
 const apiError = (e: unknown) => (e instanceof Error ? e.message : 'network');
@@ -279,6 +350,7 @@ export class SlipUploadError extends Error {
  */
 export async function uploadSlips(files: File[], deps: UploadDeps = {}): Promise<InboxItem[]> {
   const resize = deps.resize ?? resizeImage;
+  const preview = deps.preview ?? makePreview;
   const sleep = deps.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
   const out: InboxItem[] = [];
   const succeeded: string[] = [];
@@ -288,9 +360,10 @@ export async function uploadSlips(files: File[], deps: UploadDeps = {}): Promise
   const fail = (msg: string) => new SlipUploadError(msg, out, succeeded, notDone());
   // ย่อก่อน แล้วคัดไฟล์ที่ใหญ่เกิน backend รับออกตั้งแต่ในเครื่อง
   const ready: { name: string; img: SlipImage }[] = [];
-  for (const f of files) {
+  for (const [i, f] of files.entries()) {
     const img = await resize(f);
-    if (img.base64.length > MAX_BASE64) tooBig.push(f.name); else ready.push({ name: f.name, img });
+    if (img.base64.length > MAX_BASE64) tooBig.push(f.name);
+    else { ready.push({ name: f.name, img }); await rememberSlip(f, img, i + 1, files.length, preview); }
   }
   for (let b = 0; b < ready.length; b += BATCH) {
     let remaining = ready.slice(b, b + BATCH);

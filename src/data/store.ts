@@ -33,8 +33,11 @@ const DEFAULT_SETTINGS: Settings = {
   startDate: '', weeklyCeiling: 0, expectedSalary: 0, savingsWalletId: 'w-savings', extraWalletId: 'w-extra',
 };
 
-/** v1 = เฟส 1, v2 = เพิ่ม stock_events/stock_inbox. upgrade สร้างเฉพาะ store ที่ยังไม่มี — ไม่ลบ/ล้าง store เดิมเด็ดขาด */
-const DB_VERSION = 2;
+/** v1 = เฟส 1, v2 = เพิ่ม stock_events/stock_inbox, v3 = เพิ่ม slip_previews. upgrade สร้างเฉพาะ store ที่ยังไม่มี — ไม่ลบ/ล้าง store เดิมเด็ดขาด */
+const DB_VERSION = 3;
+/** รูปย่อของสลิปที่อัปโหลดจากเครื่องนี้ (คีย์ = imageHash): เก็บในเครื่องอย่างเดียว ไม่ sync ไม่เข้าคิวส่ง */
+const PREVIEWS = 'slip_previews';
+export interface SlipPreview { hash: string; dataUrl: string; createdAt: string }
 let dbp: Promise<IDBPDatabase> | null = null;
 /** true = อัปเกรดฐานข้อมูลค้างเพราะแอพยังเปิดอยู่ในแท็บ/หน้าต่างอื่น (UI แสดงข้อความ dbBlocked) */
 export const dbBlocked = signal(false);
@@ -49,6 +52,7 @@ function db(): Promise<IDBPDatabase> {
       for (const t of TABLES) ensure(t, 'id');
       for (const t of KV) ensure(t, 'key');
       ensure('outbox', 'k');
+      ensure(PREVIEWS, 'hash');
     },
     // แท็บเก่ายังเปิดฐานเวอร์ชันเดิมไว้: รอจนกว่าจะปิด
     blocked() { dbBlocked.value = true; },
@@ -264,11 +268,18 @@ export async function discardLocal(): Promise<void> {
   const discardable = (e: OutboxEntry) => e.table === 'wallets' || e.table === 'settings' || e.table === 'overrides'
     || (e.table === 'pending' && typeof e.row?.key === 'string' && e.row.key.startsWith('leftover_'));
   if (!queued.every(discardable)) throw new Error('unsynced data present');
-  const tx = d.transaction([...TABLES, ...KV, 'outbox'], 'readwrite');
-  for (const n of [...TABLES, ...KV, 'outbox']) await tx.objectStore(n).clear();
+  const tx = d.transaction([...TABLES, ...KV, 'outbox', PREVIEWS], 'readwrite');
+  for (const n of [...TABLES, ...KV, 'outbox', PREVIEWS]) await tx.objectStore(n).clear();
   await tx.done;
   await loadStateOnly();
   await refreshOutboxCount();
+}
+
+export async function saveSlipPreview(p: SlipPreview): Promise<void> {
+  await (await db()).put(PREVIEWS, p);
+}
+export async function getSlipPreview(hash: string): Promise<SlipPreview | undefined> {
+  return (await db()).get(PREVIEWS, hash);
 }
 
 /** sync อัตโนมัติ: เมื่อกลับมาออนไลน์ และทุก 60 วินาที; คืนฟังก์ชันหยุด */
