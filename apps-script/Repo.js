@@ -7,7 +7,7 @@ var FIELDS = {
   settings: ['key', 'value'],
   overrides: ['key', 'value'],
   wallets: ['id', 'name', 'type', 'role', 'bank', 'accountHints', 'openingBalance', 'archived'],
-  categories: ['id', 'name', 'parentId', 'emoji', 'color', 'kind', 'archived'],
+  categories: ['id', 'name', 'parentId', 'emoji', 'color', 'kind', 'archived', 'deductionType'],
   txs: ['id', 'date', 'kind', 'amount', 'walletId', 'toWalletId', 'fee', 'categoryId', 'billId',
     'incomeKind', 'refundOf', 'friendId', 'splits', 'merchant', 'note', 'createdAt', 'deleted'],
   friends: ['id', 'name', 'accountHints', 'remindAfterDays', 'remindEveryDays', 'deleted'],
@@ -26,6 +26,8 @@ var NUMERIC_FIELDS = ['openingBalance', 'amount', 'fee', 'estimate', 'dueDay', '
 var BOOL_FIELDS = ['archived', 'deleted', 'promoFree', 'estimated'];
 var JSON_FIELDS = ['splits', 'draft', 'warnings'];
 var NUMERIC_SETTING_KEYS = ['weeklyCeiling', 'expectedSalary'];
+// Settings whose value is an object: stored as JSON text by encodeCell_, parsed back on pull (a bad cell is omitted).
+var JSON_SETTING_KEYS = ['deductionCaps'];
 
 function isKeyed_(table) { return table === 'settings' || table === 'overrides'; }
 function keyField_(table) { return isKeyed_(table) ? 'key' : 'id'; }
@@ -102,9 +104,22 @@ function readTable_(ss, table) {
   return out;
 }
 
+function jsonObjectOrUndefined_(v) {
+  var o = v;
+  if (typeof v === 'string') {
+    try { o = JSON.parse(v); } catch (e) { return undefined; }
+  }
+  return o && typeof o === 'object' && !Array.isArray(o) ? o : undefined;
+}
+
 function pullAll(ss) {
   var data = { settings: {}, overrides: {} };
   readTable_(ss, 'settings').forEach(function (r) {
+    if (JSON_SETTING_KEYS.indexOf(r.key) >= 0) {
+      var o = jsonObjectOrUndefined_(r.value);
+      if (o !== undefined) data.settings[r.key] = o;
+      return;
+    }
     data.settings[r.key] = NUMERIC_SETTING_KEYS.indexOf(r.key) >= 0 ? Number(r.value) : r.value;
   });
   readTable_(ss, 'overrides').forEach(function (r) {
@@ -128,6 +143,19 @@ function validateUpsert_(table, rows) {
   return null;
 }
 
+// A tab created by an older version has fewer header cells (e.g. categories before 'deductionType').
+// Write only the missing names into BLANK header cells (plain-text format for that column); never touch
+// a non-blank header cell or any data row. Returns nothing.
+function extendHeader_(sheet, table, header) {
+  var fields = FIELDS[table];
+  for (var j = 0; j < fields.length; j++) {
+    var cur = header[j];
+    if (cur !== '' && cur !== undefined && cur !== null) continue;
+    sheet.getRange(1, j + 1, sheet.getMaxRows(), 1).setNumberFormat('@');
+    sheet.getRange(1, j + 1, 1, 1).setValues([[fields[j]]]);
+  }
+}
+
 // Caller must hold the script lock. Replaces the whole row for an existing key, appends otherwise.
 function upsertRows(ss, table, rows) {
   var fields = FIELDS[table];
@@ -135,7 +163,15 @@ function upsertRows(ss, table, rows) {
   var keyCol = fields.indexOf(k);
   var sheet = getSheet_(ss, table);
   var values = sheet.getDataRange().getValues();
-  var data = values.slice(1).filter(function (r) { return r[keyCol] !== '' && r[keyCol] !== undefined; });
+  extendHeader_(sheet, table, values[0] || []);
+  // setValues needs exactly fields.length cells per row: pad short rows (older, narrower tab) and drop
+  // cells beyond our columns (those columns are not written, so they stay as they are in the sheet).
+  var data = values.slice(1).filter(function (r) { return r[keyCol] !== '' && r[keyCol] !== undefined; })
+    .map(function (r) {
+      var out = r.slice(0, fields.length);
+      while (out.length < fields.length) out.push('');
+      return out;
+    });
   var index = {};
   data.forEach(function (r, i) { index[String(r[keyCol])] = i; });
   rows.forEach(function (row) {

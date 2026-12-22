@@ -34,6 +34,7 @@ function makeSheet(name: string, initialRows = 1000) {
           ),
         setValues(vals: unknown[][]) {
           if (r - 1 + vals.length > dims.maxRows) throw new Error('Range exceeds grid limits');
+          if (vals.length !== nr || vals.some((row) => row.length !== nc)) throw new Error('The number of columns in the data does not match the range');
           vals.forEach((row, i) => {
             const target = (grid[r - 1 + i] = grid[r - 1 + i] ?? []);
             row.forEach((v, j) => (target[c - 1 + j] = v));
@@ -265,5 +266,79 @@ describe('apps script backend', () => {
     expect(b.call({ token: FAKE_TOKEN, action: 'upsert', table: 'txs', rows: [tx('t1')] })).toEqual({ ok: false, error: 'busy' });
     expect(b.snapshot()).toBe(before);
     expect(b.getReleased()).toBe(released);
+  });
+});
+
+describe('final review fixes (backend)', () => {
+  const OLD_CAT_HEADER = ['id', 'name', 'parentId', 'emoji', 'color', 'kind', 'archived'];
+
+  it('C1: an object setting (deductionCaps) round-trips through pull as an object', () => {
+    const b = loadBackend();
+    b.run('setup()');
+    b.call({ token: FAKE_TOKEN, action: 'upsert', table: 'settings', rows: [{ key: 'deductionCaps', value: { rmf: 1000000, ssf: 0 } }] });
+    const data = b.call({ token: FAKE_TOKEN, action: 'pull' }).data;
+    expect(data.settings.deductionCaps).toEqual({ rmf: 1000000, ssf: 0 });
+  });
+
+  it('C1: a broken or non-object deductionCaps cell is omitted, not returned as text', () => {
+    for (const bad of ['{not json', '[1,2]', '"x"', '5', 'null']) {
+      const b = loadBackend();
+      b.run('setup()');
+      b.sheets.settings.grid.push(['deductionCaps', bad]);
+      const data = b.call({ token: FAKE_TOKEN, action: 'pull' }).data;
+      expect(data.settings.deductionCaps).toBeUndefined();
+    }
+  });
+
+  it('I1: categories keep deductionType through upsert and pull', () => {
+    const b = loadBackend();
+    b.run('setup()');
+    b.call({ token: FAKE_TOKEN, action: 'upsert', table: 'categories', rows: [{ id: 'c-ins', name: 'ประกัน', kind: 'expense', deductionType: 'lifeIns' }] });
+    const c = b.call({ token: FAKE_TOKEN, action: 'pull' }).data.categories.find((x: any) => x.id === 'c-ins');
+    expect(c.deductionType).toBe('lifeIns');
+  });
+
+  it('I1: a live categories tab with the old 7-column header gets the new column without touching existing cells', () => {
+    const b = loadBackend();
+    b.run('setup()');
+    const g = b.sheets.categories.grid;
+    g.length = 0;
+    const old1 = ['cat-food', 'อาหาร', '', '🍜', '#f97316', 'expense', ''];
+    const old2 = ['cat-x', 'ของเก่า', 'cat-food', '📦', '#64748b', 'expense', 'true'];
+    g.push(OLD_CAT_HEADER.slice(), old1.slice(), old2.slice());
+    // a pull on the old sheet still works (positional reads)
+    const before = b.call({ token: FAKE_TOKEN, action: 'pull' }).data.categories;
+    expect(before.map((c: any) => c.id)).toEqual(['cat-food', 'cat-x']);
+    // the app saves one category with a deduction type (setup NOT re-run)
+    const r = b.call({ token: FAKE_TOKEN, action: 'upsert', table: 'categories', rows: [{ id: 'cat-x', name: 'ของเก่า', parentId: 'cat-food', emoji: '📦', color: '#64748b', kind: 'expense', archived: true, deductionType: 'rmf' }] });
+    expect(r).toEqual({ ok: true, count: 1 });
+    expect(g[0].slice(0, 8)).toEqual([...OLD_CAT_HEADER, 'deductionType']);
+    expect(g[1].slice(0, 7)).toEqual(old1);
+    expect(g[1][7] ?? '').toBe('');
+    const after = b.call({ token: FAKE_TOKEN, action: 'pull' }).data.categories;
+    expect(after.find((c: any) => c.id === 'cat-food')).toEqual({ id: 'cat-food', name: 'อาหาร', emoji: '🍜', color: '#f97316', kind: 'expense' });
+    expect(after.find((c: any) => c.id === 'cat-x').deductionType).toBe('rmf');
+  });
+
+  it('I1: setup re-run on the old header only extends the header row', () => {
+    const b = loadBackend();
+    b.run('setup()');
+    const g = b.sheets.categories.grid;
+    const rowsBefore = JSON.stringify(g.slice(1));
+    g[0] = OLD_CAT_HEADER.slice();
+    b.run('setup()');
+    expect(g[0]).toEqual([...OLD_CAT_HEADER, 'deductionType']);
+    expect(JSON.stringify(g.slice(1))).toBe(rowsBefore);
+  });
+
+  it('I1: a header cell already holding something else is never overwritten', () => {
+    const b = loadBackend();
+    b.run('setup()');
+    const g = b.sheets.categories.grid;
+    g.length = 0;
+    g.push([...OLD_CAT_HEADER, 'my notes'], ['cat-food', 'อาหาร', '', '🍜', '#f97316', 'expense', '', 'keep me']);
+    b.call({ token: FAKE_TOKEN, action: 'upsert', table: 'wallets', rows: [{ id: 'w9', name: 'x', type: 'cash', role: 'normal', openingBalance: 0 }] });
+    b.call({ token: FAKE_TOKEN, action: 'upsert', table: 'categories', rows: [{ id: 'cat-new', name: 'ใหม่', kind: 'expense' }] });
+    expect(g[0][7]).toBe('my notes');
   });
 });
