@@ -212,4 +212,31 @@ describe('Portfolio', () => {
     expect(getByText('อัปโหลดสลิป').getAttribute('href')).toBe('#/stocks/inbox');
     expect(getByText('เพิ่มรายการเอง').getAttribute('href')).toBe('#/stocks/new');
   });
+
+  it('history row for a buy shows shares x price per share, value, fees, total paid and THB', () => {
+    stockEvents.value = [
+      ev({ id: 'b', kind: 'buy', market: 'US', symbol: 'NASDAQ:AAPL', shares: '2', price: '200', commission: '1', vat: '0.07', rate: '35', date: '2026-12-20' }),
+    ];
+    const { getByText, getByTestId } = render(<Portfolio />);
+    fireEvent.click(getByText('ประวัติ'));
+    const box = getByTestId('pf-hist-trade');
+    const txt = box.textContent!;
+    expect(txt).toContain('2.0000 หุ้น × 200.00 USD ต่อหุ้น');
+    expect(txt).toContain('มูลค่าซื้อขาย (ก่อนค่าธรรมเนียม) 400.00 USD');
+    expect(txt).toContain('ค่าธรรมเนียม 1.07 USD');
+    expect(txt).toContain('รวมที่จ่ายจริง 401.07 USD');
+    expect(txt).toContain('≈ ฿14,037.45');
+    fireEvent.click(getByText('401.07 USD'));
+    expect(txt.length).toBeGreaterThan(0);
+    expect(box.textContent).toContain('ค่าเต็ม');
+  });
+
+  it('history row for a sell shows net received = value - fees', () => {
+    stockEvents.value = [ev({ id: 's', kind: 'sell', market: 'TH', symbol: 'PTT', shares: '10', price: '35', commission: '5', date: '2026-12-20' })];
+    const { getByText, getByTestId } = render(<Portfolio />);
+    fireEvent.click(getByText('ประวัติ'));
+    const txt = getByTestId('pf-hist-trade').textContent!;
+    expect(txt).toContain('10.0000 หุ้น × 35.00 บาท ต่อหุ้น');
+    expect(txt).toContain('รับจริง 345.00 บาท');
+  });
 });

@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
-import { ledger, portfolio, prices, pricesError, refreshPrices, setManualPrice, stockEvents, usdThb } from '../data/stocks';
+import { dailyRate, ledger, portfolio, prices, pricesError, refreshPrices, setManualPrice, stockEvents, usdThb } from '../data/stocks';
 import { isPriceStale } from '../stocks/staleness';
 import { add, isZero, mul, q } from '../stocks/num';
 import type { Part, PortfolioRow } from '../stocks/portfolio';
+import { tradeView } from '../stocks/tradeView';
 import type { Q, StockEvent } from '../stocks/types';
 import { strings, t } from './strings';
 import { label, NUM } from './stockForm';
@@ -95,23 +96,57 @@ function detailOf(e: StockEvent): string {
   return NUM[e.kind].filter((k) => r[k] !== undefined && r[k] !== '').map((k) => `${label(k)} ${r[k]}`).join(' · ');
 }
 
+const posRate = (v: string | null | undefined): Q | null => {
+  if (!v) return null;
+  try { const x = q(v); return x.n > 0n ? x : null; } catch { return null; }
+};
+
+/** ซื้อ/ขาย: จำนวนหุ้น × ราคาต่อหุ้น, มูลค่าก่อนค่าธรรมเนียม, ค่าธรรมเนียม, จ่ายจริง/รับจริง และเป็นบาท (แสดงผลเท่านั้น แตะดูค่าเต็ม) */
+function TradeLines({ e }: { e: StockEvent }) {
+  const rate = e.market === 'TH' ? null : posRate(e.rate) ?? posRate(dailyRate(e.date));
+  const v = tradeView(e, rate);
+  if (!v) return null;
+  const c = strings.curName[v.cur];
+  const fc = strings.curName[v.feeCur];
+  return (
+    <div class="small muted pf-hist-trade" data-testid="pf-hist-trade">
+      <p>
+        {t('pfHistShares', num(v.shares, 4))}
+        {v.perShare ? <Fig a={v.perShare} text={`${num(v.perShare)} ${c}`} /> : '—'} {t('pfHistPerShare')}
+      </p>
+      {v.value && <p>{t('pfHistValue')} <Fig a={v.value} text={`${num(v.value)} ${c}`} /></p>}
+      <p>{t('pfHistFees')} <Fig a={v.fees} text={`${num(v.fees)} ${fc}`} /></p>
+      {v.total && (
+        <p>
+          {t(e.kind === 'buy' ? 'pfHistPaid' : 'pfHistReceived')} <Fig a={v.total} text={`${num(v.total)} ${c}`} />
+          {v.cur === 'USD' && v.thb && <> {t('pfHistThb')}<Fig a={v.thb} text={baht(v.thb)} /></>}
+        </p>
+      )}
+    </div>
+  );
+}
+
 function History() {
   const list = stockEvents.value.filter((e) => !e.deleted)
     .sort((a, b) => b.date.localeCompare(a.date) || b.createdAt.localeCompare(a.createdAt));
   if (list.length === 0) return <p class="muted">{t('pfHistoryEmpty')}</p>;
   return (
     <ul class="rows">
-      {list.map((e) => (
-        <li key={e.id}>
-          <a class="row pf-hist" data-testid="pf-hist" href={`#/stocks/edit/${e.id}`} aria-label={`${t('pfHistoryEdit')} ${thaiShort(e.date)} ${strings.siKinds[e.kind]}`}>
-            <span>
-              <strong>{strings.siKinds[e.kind] ?? e.kind}</strong>{e.symbol ? ` ${e.symbol}` : ''}<br />
-              <span class="small muted">{thaiShort(e.date)}{detailOf(e) && ` · ${detailOf(e)}`}</span>
-            </span>
-            <span aria-hidden="true">✎</span>
-          </a>
-        </li>
-      ))}
+      {list.map((e) => {
+        const trade = tradeView(e, null) !== null; // ซื้อ/ขายที่มีจำนวนหุ้น: แสดงแบบต่อหุ้น + ยอดรวม
+        return (
+          <li key={e.id} class="pf-hist-item">
+            <a class="row pf-hist" data-testid="pf-hist" href={`#/stocks/edit/${e.id}`} aria-label={`${t('pfHistoryEdit')} ${thaiShort(e.date)} ${strings.siKinds[e.kind]}`}>
+              <span>
+                <strong>{strings.siKinds[e.kind] ?? e.kind}</strong>{e.symbol ? ` ${e.symbol}` : ''}<br />
+                <span class="small muted">{thaiShort(e.date)}{!trade && detailOf(e) && ` · ${detailOf(e)}`}</span>
+              </span>
+              <span aria-hidden="true">✎</span>
+            </a>
+            {trade && <TradeLines e={e} />}
+          </li>
+        );
+      })}
     </ul>
   );
 }
