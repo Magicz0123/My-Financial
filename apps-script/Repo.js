@@ -157,6 +157,10 @@ function extendHeader_(sheet, table, header) {
 }
 
 // Caller must hold the script lock. Replaces the whole row for an existing key, appends otherwise.
+// Every existing data row keeps its own sheet row (blank rows and rows without a key included), so the
+// rewrite of rows 2..N never shifts rows up and never leaves a stale copy of the old last row behind.
+// A key already present on several rows (older sheets): the LAST occurrence is updated, the same row the
+// app keeps on pull (it stores pulled rows by key, later rows overwrite earlier ones); earlier copies stay.
 function upsertRows(ss, table, rows) {
   var fields = FIELDS[table];
   var k = keyField_(table);
@@ -166,14 +170,18 @@ function upsertRows(ss, table, rows) {
   extendHeader_(sheet, table, values[0] || []);
   // setValues needs exactly fields.length cells per row: pad short rows (older, narrower tab) and drop
   // cells beyond our columns (those columns are not written, so they stay as they are in the sheet).
-  var data = values.slice(1).filter(function (r) { return r[keyCol] !== '' && r[keyCol] !== undefined; })
-    .map(function (r) {
-      var out = r.slice(0, fields.length);
-      while (out.length < fields.length) out.push('');
-      return out;
-    });
+  var data = values.slice(1).map(function (r) {
+    var out = [];
+    for (var j = 0; j < fields.length; j++) {
+      var v = r ? r[j] : '';
+      out.push(v === undefined || v === null ? '' : v);
+    }
+    return out;
+  });
   var index = {};
-  data.forEach(function (r, i) { index[String(r[keyCol])] = i; });
+  data.forEach(function (r, i) {
+    if (r[keyCol] !== '') index[String(r[keyCol])] = i;
+  });
   rows.forEach(function (row) {
     var cells = fields.map(function (f) { return encodeCell_(row[f], table); });
     var key = String(row[k]);

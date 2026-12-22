@@ -342,3 +342,81 @@ describe('final review fixes (backend)', () => {
     expect(g[0][7]).toBe('my notes');
   });
 });
+
+describe('blank rows in a data tab', () => {
+  const H = ['id', 'name', 'type', 'role', 'bank', 'accountHints', 'openingBalance', 'archived'];
+  const W = (id: string, name: string) => [id, name, 'cash', 'normal', '', '', 0, ''];
+  const BLANK = () => H.map(() => '');
+  const wallet = (id: string, name: string) => ({ id, name, type: 'cash', role: 'normal', openingBalance: 0 });
+  const seed = (b: ReturnType<typeof loadBackend>, rows: unknown[][]) => {
+    const g = b.sheets.wallets.grid;
+    g.length = 0;
+    g.push(H.slice(), ...rows.map((r) => r.slice()));
+    return g;
+  };
+  const trimmed = (g: unknown[][]) => {
+    const out = g.map((r) => H.map((_, j) => (r ?? [])[j] ?? ''));
+    while (out.length && out[out.length - 1].every((v) => v === '')) out.pop();
+    return out;
+  };
+
+  it('a blank row in the middle + upsert existing id + new id: no duplicate, no lost row', () => {
+    const b = loadBackend();
+    b.run('setup()');
+    const g = seed(b, [W('a', 'A'), BLANK(), W('b', 'B'), W('c', 'C')]);
+    b.call({ token: FAKE_TOKEN, action: 'upsert', table: 'wallets', rows: [wallet('b', 'B2'), wallet('d', 'D')] });
+    expect(trimmed(g)).toEqual([H, W('a', 'A'), BLANK(), W('b', 'B2'), W('c', 'C'), W('d', 'D')]);
+    const ids = b.call({ token: FAKE_TOKEN, action: 'pull' }).data.wallets.map((w: any) => w.id);
+    expect(ids).toEqual(['a', 'b', 'c', 'd']);
+  });
+
+  it('multiple blank rows (middle and end) stay harmless across repeated upserts', () => {
+    const b = loadBackend();
+    b.run('setup()');
+    const g = seed(b, [BLANK(), W('a', 'A'), BLANK(), BLANK(), W('b', 'B'), BLANK(), BLANK()]);
+    b.call({ token: FAKE_TOKEN, action: 'upsert', table: 'wallets', rows: [wallet('a', 'A2')] });
+    b.call({ token: FAKE_TOKEN, action: 'upsert', table: 'wallets', rows: [wallet('c', 'C'), wallet('b', 'B2')] });
+    expect(trimmed(g)).toEqual([H, BLANK(), W('a', 'A2'), BLANK(), BLANK(), W('b', 'B2'), BLANK(), BLANK(), W('c', 'C')]);
+    expect(b.call({ token: FAKE_TOKEN, action: 'pull' }).data.wallets.map((w: any) => `${w.id}:${w.name}`)).toEqual(['a:A2', 'b:B2', 'c:C']);
+  });
+
+  it('a row with no id but other content is kept where it is', () => {
+    const b = loadBackend();
+    b.run('setup()');
+    const note = ['', 'โน้ตของฉัน', '', '', '', '', '', ''];
+    const g = seed(b, [W('a', 'A'), note, W('b', 'B')]);
+    b.call({ token: FAKE_TOKEN, action: 'upsert', table: 'wallets', rows: [wallet('a', 'A2'), wallet('c', 'C')] });
+    expect(trimmed(g)).toEqual([H, W('a', 'A2'), note, W('b', 'B'), W('c', 'C')]);
+  });
+
+  it('pull skips blank rows', () => {
+    const b = loadBackend();
+    b.run('setup()');
+    seed(b, [BLANK(), W('a', 'A'), BLANK(), [], W('b', 'B'), BLANK()]);
+    expect(b.call({ token: FAKE_TOKEN, action: 'pull' }).data.wallets.map((w: any) => w.id)).toEqual(['a', 'b']);
+  });
+
+  it('an id already duplicated in the sheet: upsert updates the LAST occurrence, earlier rows untouched', () => {
+    const b = loadBackend();
+    b.run('setup()');
+    const g = seed(b, [W('a', 'A-old'), W('b', 'B'), W('a', 'A-last')]);
+    // pull returns both rows in sheet order; the app stores them by id, so the last one wins
+    expect(b.call({ token: FAKE_TOKEN, action: 'pull' }).data.wallets.map((w: any) => w.name)).toEqual(['A-old', 'B', 'A-last']);
+    b.call({ token: FAKE_TOKEN, action: 'upsert', table: 'wallets', rows: [wallet('a', 'A-new')] });
+    expect(trimmed(g)).toEqual([H, W('a', 'A-old'), W('b', 'B'), W('a', 'A-new')]);
+  });
+
+  it('stock tab with a blank row keeps text numbers as text and does not duplicate', () => {
+    const b = loadBackend();
+    b.run('setup()');
+    const g = b.sheets.stock_events.grid;
+    const hdr = g[0] as string[];
+    const row = (id: string, price: string) => hdr.map((f) => (f === 'id' ? id : f === 'price' ? price : ''));
+    g.push(row('e1', '10.10'), hdr.map(() => ''), row('e2', '20.20'));
+    b.call({ token: FAKE_TOKEN, action: 'upsert', table: 'stock_events', rows: [{ id: 'e1', price: '10.50' }, { id: 'e3', price: 3.3 }] });
+    const ids = g.slice(1).map((r) => r[0]);
+    expect(ids).toEqual(['e1', '', 'e2', 'e3']);
+    expect(g[1][hdr.indexOf('price')]).toBe('10.50');
+    expect(g[4][hdr.indexOf('price')]).toBe('3.3');
+  });
+});
