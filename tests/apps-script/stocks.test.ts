@@ -456,3 +456,36 @@ describe('fix round 1', () => {
     expect(b.call({ token: T, action: 'pull' }).data.stock_inbox).toHaveLength(2);
   });
 });
+
+describe('final review fixes (Gemini)', () => {
+  const read = (draft: Record<string, unknown>) => {
+    const b = load({ props: { GEMINI_API_KEY: 'k' }, fetch: () => geminiOk(draft) });
+    b.run('setup()');
+    return b.call({ token: T, action: 'readSlips', images: [img('a')] }).items[0];
+  };
+
+  it('I3: the prompt defines amount as the trade value BEFORE fees, null when only a fee-inclusive total is shown', () => {
+    const b = withAi();
+    b.run('setup()');
+    b.call({ token: T, action: 'readSlips', images: [img('a')] });
+    const text = JSON.parse(b.fetchCalls[0].opts.payload).contents[0].parts[0].text as string;
+    expect(text).toMatch(/amount is the trade value BEFORE fees/);
+    expect(text).toMatch(/only a total that already includes fees.*amount null/);
+  });
+
+  it('I5: thousands separators follow the client parseDec rule', () => {
+    const it1 = read({ ...BUY, price: '1,500.00', amount: '12,345,678.5', commission: '1 234.5', vat: '-1,000' });
+    expect(it1.draft).toMatchObject({ price: '1500.00', amount: '12345678.5', commission: '1234.5', vat: '-1000' });
+    expect(it1.warnings.filter((w: string) => w.startsWith('bad_number'))).toEqual([]);
+    for (const bad of ['1,5', '1,50.0', '12,34', '1.500,00', ',500', '1,,500']) {
+      const it2 = read({ ...BUY, price: bad });
+      expect(it2.draft.price).toBeUndefined();
+      expect(it2.warnings).toContain('bad_number:price');
+    }
+  });
+
+  it('I6: symbols are trimmed and uppercased', () => {
+    expect(read({ ...BUY, symbol: ' nasdaq:aapl ' }).draft.symbol).toBe('NASDAQ:AAPL');
+    expect(read({ ...BUY, symbol: 'ptt' }).draft.symbol).toBe('PTT');
+  });
+});

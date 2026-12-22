@@ -17,6 +17,8 @@ var SLIP_PROMPT = [
   'Copy every number EXACTLY as printed on the slip with ALL digits, as a string (e.g. "0.0153334"). Do not round, trim, reformat or compute.',
   'If a value is unreadable or not shown, use null (never 0). Never guess; write 0 only if a 0 is printed on the slip.',
   'market is "US" or "TH". symbol exactly as printed (US as exchange:ticker when shown, e.g. NASDAQ:AAPL).',
+  'Buy/sell: shares, price (per share), and amount. amount is the trade value BEFORE fees (shares x price as charged), copied from the slip.',
+  'If the slip shows only a total that already includes fees (no separate trade value), leave amount null. Never compute amount yourself.',
   'date is YYYY-MM-DD in the Asia/Bangkok time zone.',
   'orderRef is the order / reference number printed on the slip.',
   'Fee fields: commission, vat, otherFee (strings). feeCurrency is USD or THB. promoFree is true only if the slip says fees are waived.',
@@ -49,6 +51,17 @@ function realDate_(v) {
   return d.getUTCFullYear() === p[0] && d.getUTCMonth() === p[1] - 1 && d.getUTCDate() === p[2];
 }
 
+// Same rule as the client's parseDec (src/stocks/num.ts): optional sign, digits or 3-digit groups separated by
+// comma / space / no-break space, optional '.fraction'. Returns the plain decimal string or null.
+function slipDec_(text) {
+  var t = String(text).replace(/[\u200B-\u200D\uFEFF]/g, '').replace(/\u2212/g, '-').replace(/^\s+|\s+$/g, '');
+  var m = /^(-?)(\d+|\d{1,3}(?:[,\s\u00A0]\d{3})+)?(?:\.(\d*))?$/.exec(t);
+  if (!m) return null;
+  if (m[2] === undefined && !m[3]) return null;
+  var int = (m[2] === undefined ? '0' : m[2]).replace(/[,\s\u00A0]/g, '');
+  return m[1] + int + (m[3] ? '.' + m[3] : '');
+}
+
 function buildDraft_(raw) {
   var draft = {};
   var warnings = [];
@@ -61,7 +74,8 @@ function buildDraft_(raw) {
   if (raw.feeCurrency === 'USD' || raw.feeCurrency === 'THB') draft.feeCurrency = raw.feeCurrency;
   if (typeof raw.promoFree === 'boolean') draft.promoFree = raw.promoFree;
   if (raw.symbol !== null && raw.symbol !== undefined && raw.symbol !== '') {
-    if (typeof raw.symbol === 'string' && raw.symbol.length <= 32 && /^[A-Za-z0-9:._-]+$/.test(raw.symbol)) draft.symbol = raw.symbol;
+    var sym = typeof raw.symbol === 'string' ? raw.symbol.replace(/^\s+|\s+$/g, '').toUpperCase() : null;
+    if (sym && sym.length <= 32 && /^[A-Za-z0-9:._-]+$/.test(sym)) draft.symbol = sym;
     else warnings.push('bad_symbol');
   }
   if (raw.orderRef !== null && raw.orderRef !== undefined && raw.orderRef !== '') {
@@ -72,7 +86,8 @@ function buildDraft_(raw) {
     var v = raw[f];
     if (v === null || v === undefined || v === '') return;
     if (typeof v === 'number') v = String(v);
-    if (typeof v === 'string' && /^-?\d+(\.\d+)?$/.test(v.replace(/^\s+|\s+$/g, ''))) draft[f] = v.replace(/^\s+|\s+$/g, '');
+    var d = typeof v === 'string' ? slipDec_(v) : null;
+    if (d !== null) draft[f] = d;
     else warnings.push('bad_number:' + f);
   });
   if (draft.kind === 'buy' || draft.kind === 'sell') {
