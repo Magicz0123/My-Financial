@@ -1,10 +1,20 @@
 import type { Category, Satang, Tx } from './types';
 
+/** Deduction caps as stored in settings: accept only a plain object of integer satang; anything else (e.g. JSON text
+ * from an old backend pull) counts as no caps. Never throws. */
+export function capsOf(v: unknown): Record<string, Satang> {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return {};
+  const out: Record<string, Satang> = {};
+  for (const [k, x] of Object.entries(v as Record<string, unknown>)) if (typeof x === 'number' && Number.isSafeInteger(x)) out[k] = x;
+  return out;
+}
+
 /**
  * Counted: expense (own share = amount - splits), bill, savings_spend, extra_spend. Refunds are SUBTRACTED (refund's category,
  * else the original's via refundOf), so totals are signed and can go negative. All other kinds are ignored.
  * Yearly (calendar, Bangkok date) sum of expense txs whose category or an ancestor carries a deductionType. Display only. */
-export function deductionsYear(txs: Tx[], categories: Category[], caps: Record<string, Satang>, year: number, month?: number): { type: string; total: Satang; cap?: Satang }[] {
+export function deductionsYear(txs: Tx[], categories: Category[], capsIn: unknown, year: number, month?: number): { type: string; total: Satang; cap?: Satang }[] {
+  const caps = capsOf(capsIn);
   const byId = new Map(categories.map(c => [c.id, c]));
   const typeOf = (id?: string): string | undefined => {
     const seen = new Set<string>();
@@ -33,5 +43,5 @@ export function deductionsYear(txs: Tx[], categories: Category[], caps: Record<s
   for (const type of Object.keys(caps)) if (!totals.has(type)) totals.set(type, 0);
   return [...totals.entries()]
     .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
-    .map(([type, total]) => (type in caps ? { type, total, cap: caps[type] } : { type, total }));
+    .map(([type, total]) => (Object.prototype.hasOwnProperty.call(caps, type) ? { type, total, cap: caps[type] } : { type, total }));
 }

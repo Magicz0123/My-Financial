@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { deductionsYear } from './deductions';
+import { capsOf, deductionsYear } from './deductions';
 import type { Category, Tx } from './types';
 
 const cat = (id: string, p: Partial<Category> = {}): Category => ({ id, name: id, emoji: 'x', color: '#000', kind: 'expense', ...p });
@@ -75,5 +75,14 @@ describe('deductionsYear', () => {
     const txs = [tx({ categoryId: 'ins', amount: 300, date: '2026-11-30' }), tx({ categoryId: 'ins', amount: 500, date: '2026-12-01' })];
     expect(deductionsYear(txs, cats, {}, 2026, 12)).toEqual([{ type: 'life_insurance', total: 500 }]);
     expect(deductionsYear(txs, cats, {}, 2026)).toEqual([{ type: 'life_insurance', total: 800 }]);
+  });
+
+  it('C1: caps that are not a plain object (e.g. JSON text from an old pull) count as no caps, never throw', () => {
+    for (const bad of ['{"rmf":1000000}', '{}', null, undefined, 5, ['x'], true] as unknown[]) {
+      const r = deductionsYear([tx({ categoryId: 'ins', amount: 500 })], cats, bad as any, 2026);
+      expect(r).toEqual([{ type: 'life_insurance', total: 500 }]);
+    }
+    expect(capsOf({ rmf: 1000000, bad: '5', frac: 1.5, inf: Infinity })).toEqual({ rmf: 1000000 });
+    expect(capsOf('{"rmf":1}')).toEqual({});
   });
 });

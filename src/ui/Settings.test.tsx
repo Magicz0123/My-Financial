@@ -178,4 +178,10 @@ describe('Settings', () => {
     expect(c.getByText('เพดานต้องเป็นตัวเลขบาท เช่น 100000 หรือเว้นว่าง')).toBeTruthy();
     expect(state.value!.settings.deductionCaps).toBeUndefined();
   });
+
+  it('C1: deductionCaps arriving as JSON text renders empty cap fields without crashing', () => {
+    state.value = { ...baseState(), settings: { ...baseState().settings, deductionCaps: '{"rmf":1000000}' as any } };
+    const c = render(<Settings />);
+    expect((c.getByLabelText('เพดานRMF (บาท)') as HTMLInputElement).value).toBe('');
+  });
 });

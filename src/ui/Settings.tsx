@@ -1,5 +1,6 @@
 import { useRef, useState } from 'preact/hooks';
 import { formatBaht, parseBaht } from '../core/money';
+import { capsOf } from '../core/deductions';
 import { bkkDate, firstMonthKey, isDateStr, monthKey, weekStartOf } from '../core/time';
 import { weekRows } from '../core/week';
 import { getConfig } from '../data/api';
@@ -22,7 +23,7 @@ export function Settings() {
   const [monthText, setMonthText] = useState('');
   const [url, setUrl] = useState(cfg?.apiUrl ?? '');
   const [token, setToken] = useState(cfg?.token ?? '');
-  const [caps, setCaps] = useState<Record<string, string>>(() => Object.fromEntries(Object.keys(strings.tx2Types).map((k) => [k, s?.settings.deductionCaps?.[k] !== undefined ? bahtText(s.settings.deductionCaps[k]) : ''])));
+  const [caps, setCaps] = useState<Record<string, string>>(() => { const saved = capsOf(s?.settings.deductionCaps); return Object.fromEntries(Object.keys(strings.tx2Types).map((k) => [k, saved[k] !== undefined ? bahtText(saved[k]) : ''])); });
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<Record<string, string>>({});
   const [syncMsg, setSyncMsg] = useState('');

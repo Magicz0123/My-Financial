@@ -128,4 +128,10 @@ describe('TaxYear csv incomplete', () => {
     expect(new TextDecoder().decode((await readBytes(blobs[0])).slice(3))).toContain('เพดานเป็นของทั้งปี');
   });
 });
+
+  it('C1: deductionCaps arriving as JSON text does not crash the page; treated as no caps', () => {
+    state.value = { ...base(), settings: { ...base().settings, deductionCaps: '{"rmf":1000000}' as any } };
+    const { getByTestId } = render(<TaxYear />);
+    expect(getByTestId('tax-ded-rmf').textContent).toContain('ยังไม่ได้ตั้งเพดาน');
+  });
 });
