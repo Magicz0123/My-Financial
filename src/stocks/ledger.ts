@@ -45,11 +45,13 @@ export interface Realized {
   /** The same sale costed FIFO (oldest lot first). */
   fifo: RealizedFifo;
 }
-/** A realized row as seen by one cost method: avg = the row itself; fifo = the FIFO cost/gain/split swapped in (plus lots). */
-export function realizedAs(r: Realized, method: CostMethod): Realized & { lots?: LotUse[] } {
+/** A realized row as seen by one cost method. costThb null = THB cost unknown (FIFO lot without a rate); never 0. */
+export type RealizedView = Omit<Realized, 'costThb'> & { costThb: Q | null; lots?: LotUse[] };
+/** avg = the row itself; fifo = the FIFO cost/gain/split swapped in (plus lots). */
+export function realizedAs(r: Realized, method: CostMethod): RealizedView {
   if (method === 'avg') return r;
   const f = r.fifo;
-  return { ...r, costNative: f.costNative, costThb: f.costThb ?? ZERO, gainNative: f.gainNative, gainThb: f.gainThb,
+  return { ...r, costNative: f.costNative, costThb: f.costThb, gainNative: f.gainNative, gainThb: f.gainThb,
     fromPriceThb: f.fromPriceThb, fromFxThb: f.fromFxThb, lots: f.lots };
 }
 export interface FxRealized { eventId: string; date: DateStr; usd: Q; thbCost: Q | null; thbReceived: Q | null; gainThb: Q | null; lots: { sourceId: string; usd: Q; thbCost: Q | null }[] }

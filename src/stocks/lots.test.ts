@@ -112,6 +112,7 @@ describe('FIFO lots', () => {
     expect(h.lots[0].costThb).toBeNull();
     expect(l.realized[0].fifo.costThb).toBeNull();
     expect(l.realized[0].fifo.gainThb).toBeNull();
+    expect(realizedAs(l.realized[0], 'fifo').costThb).toBeNull(); // unknown stays unknown, never 0
     expect(h.fifoCostThbIncomplete).toBe(false); // the unknown lot is gone
     expect(h.fifoCostThb).toEqual(q(3300));
     expect(h.costThbIncomplete).toBe(true); // average still mixes it in
@@ -155,7 +156,65 @@ function rng(seed: number) {
 const pick = <T,>(r: () => number, xs: T[]): T => xs[Math.floor(r() * xs.length)];
 const dec = (r: () => number, max: number, dp: number) => (Math.floor(r() * max * 10 ** dp) / 10 ** dp + 10 ** -dp).toFixed(dp);
 
+const PX: Record<string, Q> = { AAPL: q('187.25'), PTT: q('33.75'), KO: q('61.5') };
+const NOW_RATE = q('34.125');
+/** FIFO and average: realized + unrealized (native and THB) equal per holding; remaining shares equal; every gain known. */
+function expectSameTotals(l: ReturnType<typeof computeLedger>) {
+  for (const h of l.holdings) {
+    const shFifo = h.lots.reduce((a, x) => add(a, x.sharesLeft), q(0));
+    expect(shFifo).toEqual(h.shares);
+    const value = mul(h.shares, PX[h.symbol]);
+    const valueThb = h.market === 'US' ? mul(value, NOW_RATE) : value;
+    const rs = l.realized.filter(x => x.symbol === h.symbol && x.market === h.market);
+    const avgN = add(sum(rs.map(x => x.gainNative!)), sub(value, h.costNative));
+    const fifoN = add(sum(rs.map(x => x.fifo.gainNative!)), sub(value, h.fifoCostNative));
+    expect(fifoN).toEqual(avgN);
+    const avgT = add(sum(rs.map(x => x.gainThb!)), sub(valueThb, h.costThb));
+    const fifoT = add(sum(rs.map(x => x.fifo.gainThb!)), sub(valueThb, h.fifoCostThb));
+    expect(fifoT).toEqual(avgT);
+  }
+  // fully sold holdings: realized totals match too
+  const gone = l.realized.filter(x => !l.holdings.some(h => h.symbol === x.symbol && h.market === x.market));
+  expect(sum(gone.map(x => x.fifo.gainThb!))).toEqual(sum(gone.map(x => x.gainThb!)));
+  expect(l.realized.every(x => x.gainThb !== null && x.fifo.gainThb !== null)).toBe(true);
+}
+
 describe('FIFO vs average (property)', () => {
+  it('3:2 split between partial sells keeps the totals equal', () => {
+    const l = computeLedger([
+      fxBuy('10000', '330000', '33', { date: '2026-01-01' }),
+      ev({ kind: 'buy', ...AAPL, date: '2026-01-02', shares: '0.0153334', price: '186.52', commission: '0.1', feeCurrency: 'USD' }),
+      ev({ kind: 'buy', ...AAPL, date: '2026-01-03', shares: '1.3', price: '170', commission: '3', feeCurrency: 'THB', rate: '33.5', rateSource: 'slip' }),
+      ev({ kind: 'sell', ...AAPL, date: '2026-01-04', shares: '0.5', price: '190', rate: '34', rateSource: 'slip' }),
+      ev({ kind: 'split', ...AAPL, date: '2026-01-05', ratioFrom: '2', ratioTo: '3' }),
+      ev({ kind: 'buy', ...AAPL, date: '2026-01-06', shares: '0.7', price: '120', rate: '34', rateSource: 'slip' }),
+      ev({ kind: 'sell', ...AAPL, date: '2026-01-07', shares: '1.1', price: '130', commission: '0.5', feeCurrency: 'USD', rate: '35', rateSource: 'slip' }),
+      ev({ kind: 'buy', ...PTT, date: '2026-01-02', shares: '7', price: '33.25' }),
+      ev({ kind: 'split', ...PTT, date: '2026-01-03', ratioFrom: '2', ratioTo: '3' }),
+      ev({ kind: 'sell', ...PTT, date: '2026-01-04', shares: '4', price: '35' }),
+    ], noRate);
+    const lots = l.holdings.find(h => h.symbol === 'AAPL')!.lots;
+    expect(lots[0].sharesInitial).toEqual(q('0.0153334')); // sold out before the split: historical count kept
+    expect(lots[1].sharesInitial).toEqual(q('1.95')); // held: 1.3 × 3/2
+    expect(l.realized[l.realized.length - 1].fifo.lots.some(u => !u.all)).toBe(true);
+    expectSameTotals(l);
+  });
+
+  it('same-day buy and sell (entry order) keeps the totals equal', () => {
+    const l = computeLedger([
+      fxBuy('1000', '33000', '33', { date: '2026-01-01' }),
+      ev({ kind: 'buy', ...AAPL, date: '2026-01-02', shares: '1', price: '100', createdAt: '2026-01-02T01:00:00Z' }),
+      ev({ kind: 'buy', ...AAPL, date: '2026-01-05', shares: '2', price: '110', createdAt: '2026-01-05T01:00:00Z' }),
+      ev({ kind: 'sell', ...AAPL, date: '2026-01-05', shares: '2.5', price: '115', rate: '34', rateSource: 'slip', createdAt: '2026-01-05T02:00:00Z' }),
+      ev({ kind: 'buy', ...AAPL, date: '2026-01-05', shares: '0.25', price: '116', createdAt: '2026-01-05T03:00:00Z' }),
+      ev({ kind: 'buy', ...PTT, date: '2026-01-05', shares: '100', price: '30', createdAt: '2026-01-05T01:00:00Z' }),
+      ev({ kind: 'sell', ...PTT, date: '2026-01-05', shares: '60', price: '31', createdAt: '2026-01-05T02:00:00Z' }),
+    ], noRate);
+    expect(l.warnings.filter(w => w.code === 'oversell')).toEqual([]);
+    expect(l.realized[0].fifo.lots.map(u => [u.label, u.all])).toEqual([['AAPL 01', true], ['AAPL 02', false]]);
+    expectSameTotals(l);
+  });
+
   it('with every price and rate known, realized + unrealized (THB and native) and shares match exactly', () => {
     let sells = 0, partial = 0;
     for (let seed = 1; seed <= 60; seed++) {
@@ -184,30 +243,12 @@ describe('FIFO vs average (property)', () => {
           evs.push(ev({ kind: 'sell', ...s, date: d(), shares: sh, price: dec(r, 300, 2), commission: dec(r, 2, 2), feeCurrency: 'USD', rate, rateSource: 'slip' }));
         } else if (k < 0.92) {
           evs.push(ev({ kind: 'free_share', ...s, date: d(), shares: dec(r, 1, 4) }));
-        } else evs.push(ev({ kind: 'split', ...s, date: d(), ratioFrom: '1', ratioTo: pick(r, ['2', '3', '1']) }));
+        } else evs.push(ev({ kind: 'split', ...s, date: d(), ...pick(r, [{ ratioFrom: '1', ratioTo: '2' }, { ratioFrom: '1', ratioTo: '3' }, { ratioFrom: '2', ratioTo: '3' }]) }));
       }
       const l = computeLedger(evs, () => '33');
       sells += l.realized.length;
       partial += l.realized.filter(x => x.fifo.lots.some(u => !u.all)).length;
-      const prices: Record<string, Q> = { AAPL: q('187.25'), PTT: q('33.75'), KO: q('61.5') };
-      const now = q('34.125');
-      for (const h of l.holdings) {
-        const shFifo = h.lots.reduce((a, x) => add(a, x.sharesLeft), q(0));
-        expect(shFifo).toEqual(h.shares);
-        const value = mul(h.shares, prices[h.symbol]);
-        const valueThb = h.market === 'US' ? mul(value, now) : value;
-        const rs = l.realized.filter(x => x.symbol === h.symbol && x.market === h.market);
-        const avgN = add(sum(rs.map(x => x.gainNative!)), sub(value, h.costNative));
-        const fifoN = add(sum(rs.map(x => x.fifo.gainNative!)), sub(value, h.fifoCostNative));
-        expect(fifoN).toEqual(avgN);
-        const avgT = add(sum(rs.map(x => x.gainThb!)), sub(valueThb, h.costThb));
-        const fifoT = add(sum(rs.map(x => x.fifo.gainThb!)), sub(valueThb, h.fifoCostThb));
-        expect(fifoT).toEqual(avgT);
-      }
-      // fully sold holdings: realized totals match too
-      const gone = l.realized.filter(x => !l.holdings.some(h => h.symbol === x.symbol && h.market === x.market));
-      expect(sum(gone.map(x => x.fifo.gainThb!))).toEqual(sum(gone.map(x => x.gainThb!)));
-      expect(l.realized.every(x => x.gainThb !== null && x.fifo.gainThb !== null)).toBe(true);
+      expectSameTotals(l);
     }
     expect(sells).toBeGreaterThan(100);
     expect(partial).toBeGreaterThan(50);

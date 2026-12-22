@@ -1,12 +1,12 @@
 import type { DateStr } from '../core/types';
 import type { Dec, Q, StockEvent } from './types';
-import { realizedAs, type CostMethod, type DividendRow, type Ledger, type Realized } from './ledger';
+import { realizedAs, type CostMethod, type DividendRow, type Ledger, type RealizedView } from './ledger';
 import { q, add, sub, mul, div, isZero } from './num';
 
 /** Display-only tax facts for one calendar year (Asia/Bangkok dates). Never computes tax owed. Exact fractions, no rounding. */
 export interface Line { total: Q; incomplete: boolean }
 export interface DividendBlock { grossThb: Q; whtThb: Q; netThb: Q; incomplete: boolean; rows: (DividendRow & { companyTaxRate?: Dec })[] }
-export interface RealizedBlock { gainThb: Q; incomplete: boolean; rows: Realized[]; note?: 'generally_exempt' }
+export interface RealizedBlock { gainThb: Q; incomplete: boolean; rows: RealizedView[]; note?: 'generally_exempt' }
 export interface RemittancePart { source: 'dividend' | 'sale' | 'unused_usd'; principalThb: Q | null; gainThb: Q | null; from: string[]; incomplete: boolean }
 export interface Remittance { eventId: string; date: DateStr; thb: Q | null; parts: RemittancePart[]; incomplete: boolean }
 export interface TaxYear {
