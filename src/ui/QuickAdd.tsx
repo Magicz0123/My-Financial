@@ -37,6 +37,8 @@ export function QuickAdd() {
   const [customText, setCustomText] = useState<Record<string, string>>(() => Object.fromEntries((orig?.splits ?? []).map((x) => [x.friendId, bahtText(x.amount)])));
   const [fundPick, setFundPick] = useState<string | null>(orig?.kind === 'savings_spend' || orig?.kind === 'extra_spend' ? orig.walletId ?? null : null);
   const [paidBy, setPaidBy] = useState<string | null>(orig?.friendId ?? null);
+  const [noteText, setNoteText] = useState(() => orig?.note ?? '');
+  const [noteOpen, setNoteOpen] = useState(() => !!orig?.note);
   const [newName, setNewName] = useState('');
   const [showAll, setShowAll] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -107,10 +109,10 @@ export function QuickAdd() {
     busyRef.current = true;
     setBusy(true); setError('');
     try {
-      // แก้ไข: เขียนทับแถวเดิมด้วย id เดิม (ไม่สร้างรายการที่สอง) และคงชื่อร้าน/โน้ตเดิม
+      // แก้ไข: เขียนทับแถวเดิมด้วย id เดิม (ไม่สร้างรายการที่สอง) และคงชื่อร้านเดิม (โน้ตตามช่องโน้ต)
       await saveTx({
         ...tx, id: orig?.id ?? newId(), createdAt: orig?.createdAt ?? new Date().toISOString(),
-        ...(orig?.merchant ? { merchant: orig.merchant } : {}), ...(orig?.note ? { note: orig.note } : {}),
+        ...(orig?.merchant ? { merchant: orig.merchant } : {}), ...(noteText.trim() ? { note: noteText.trim() } : {}),
       });
       navigate(orig ? '#/tx' : '#/');
     } catch {
@@ -229,6 +231,14 @@ export function QuickAdd() {
           </label>
           <button type="button" class="btn-quiet" onClick={() => void addFriend()}>{t('qaAddFriend')}</button>
         </fieldset>
+      )}
+
+      {noteOpen ? (
+        <label class="field">{t('ntLabel')}
+          <input type="text" maxLength={200} autoComplete="off" value={noteText} onInput={(e) => setNoteText((e.currentTarget as HTMLInputElement).value)} />
+        </label>
+      ) : (
+        <button type="button" class="btn-quiet" onClick={() => setNoteOpen(true)}>{t('ntAdd')}</button>
       )}
 
       {tab === 'transfer' ? (

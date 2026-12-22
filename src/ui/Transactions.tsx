@@ -119,6 +119,7 @@ export function Transactions() {
                     </span>
                     <span class="num">{signed(x)}</span>
                   </button>
+                  {x.note && <p class="tx-note muted small">{x.note}</p>}
                   {p?.kind === 'actions' && (
                     <div class="qa-chips">
                       {EDITABLE_KINDS.includes(x.kind) && <button type="button" class="btn-quiet" onClick={() => navigate(`#/add?edit=${x.id}`)}>{t('txEdit')}</button>}

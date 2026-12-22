@@ -165,3 +165,4 @@ select.chip, input.chip { padding-right: 10px; }
   .tax-page { max-width: none; padding: 0; }
   .row, .pf-row { break-inside: avoid; border: 1px solid #ddd; }
 }
+.tx-note { margin: 0; padding: 0 12px 8px; overflow-wrap: anywhere; }

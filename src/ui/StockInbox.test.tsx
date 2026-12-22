@@ -281,4 +281,15 @@ describe('StockInbox', () => {
     await waitFor(() => expect(confirmInbox).toHaveBeenCalled());
     expect(confirmInbox.mock.calls[0][1].rate).toBeUndefined();
   });
+
+  it('lets the user add a note in review and saves it on confirm', async () => {
+    stockInbox.value = [item('a', buy())];
+    render(<StockInbox />);
+    const s = within(section(1));
+    type(s.getByLabelText('โน้ต (ไม่บังคับ)'), 'DCA เดือนนี้');
+    fireEvent.click(s.getByText('ยืนยันรายการนี้'));
+    await waitFor(() => expect(confirmInbox).toHaveBeenCalledTimes(1));
+    expect(confirmInbox.mock.calls[0][1]).toMatchObject({ note: 'DCA เดือนนี้' });
+  });
+
 });

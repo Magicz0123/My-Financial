@@ -201,4 +201,64 @@ describe('QuickAdd', () => {
     await waitFor(() => expect(saveTx).toHaveBeenCalledTimes(1));
     expect(lastTx()).toMatchObject({ kind: 'transfer', amount: 100000, fee: 1000, walletId: 'w2', toWalletId: 'w-s' });
   });
+
+  describe('note', () => {
+    it('is collapsed by default and opens from the add-note button', () => {
+      const { getByText, queryByLabelText, getByLabelText } = render(<QuickAdd />);
+      expect(queryByLabelText('โน้ต (ไม่บังคับ)')).toBeNull();
+      fireEvent.click(getByText('+ เพิ่มโน้ต'));
+      const n = getByLabelText('โน้ต (ไม่บังคับ)') as HTMLInputElement;
+      expect(n.getAttribute('maxlength')).toBe('200');
+    });
+    it('saves a trimmed note on an expense category tap', async () => {
+      const { getByText, getByLabelText } = render(<QuickAdd />);
+      type(getByLabelText('ยอดเงิน (บาท)'), '50');
+      fireEvent.click(getByText('+ เพิ่มโน้ต'));
+      type(getByLabelText('โน้ต (ไม่บังคับ)'), '  กาแฟกับพี่  ');
+      fireEvent.click(getByText('อาหาร›มื้อหลัก'));
+      await waitFor(() => expect(saveTx).toHaveBeenCalledTimes(1));
+      expect(lastTx().note).toBe('กาแฟกับพี่');
+    });
+    it('does not save a note field when empty or blank', async () => {
+      const { getByText, getByLabelText } = render(<QuickAdd />);
+      type(getByLabelText('ยอดเงิน (บาท)'), '50');
+      fireEvent.click(getByText('+ เพิ่มโน้ต'));
+      type(getByLabelText('โน้ต (ไม่บังคับ)'), '   ');
+      fireEvent.click(getByText('อาหาร›มื้อหลัก'));
+      await waitFor(() => expect(saveTx).toHaveBeenCalledTimes(1));
+      expect('note' in lastTx()).toBe(false);
+    });
+    it('saves a note on income and transfer', async () => {
+      const a = render(<QuickAdd />);
+      fireEvent.click(a.getByText('รายรับ'));
+      type(a.getByLabelText('ยอดเงิน (บาท)'), '900');
+      fireEvent.click(a.getByText('+ เพิ่มโน้ต'));
+      type(a.getByLabelText('โน้ต (ไม่บังคับ)'), 'โบนัส');
+      fireEvent.click(a.getAllByTestId('cat')[0]);
+      await waitFor(() => expect(saveTx).toHaveBeenCalledTimes(1));
+      expect(lastTx()).toMatchObject({ kind: 'income', note: 'โบนัส' });
+      a.unmount();
+      route.value = '#/add';
+      const b = render(<QuickAdd />);
+      fireEvent.click(b.getByText('โอนย้าย'));
+      type(b.getByLabelText('ยอดเงิน (บาท)'), '1000');
+      fireEvent.click(b.getByText('+ เพิ่มโน้ต'));
+      type(b.getByLabelText('โน้ต (ไม่บังคับ)'), 'ย้ายเงินออม');
+      fireEvent.click(b.getByRole('button', { name: 'บันทึก' }));
+      await waitFor(() => expect(saveTx).toHaveBeenCalledTimes(2));
+      expect(lastTx()).toMatchObject({ kind: 'transfer', note: 'ย้ายเงินออม' });
+    });
+    it('edit prefills the note and clearing it removes it', async () => {
+      state.value = baseState({ txs: [{ id: 'n1', date: '2026-12-20', kind: 'expense', amount: 1000, walletId: 'w2', categoryId: 'c-meal', note: 'เดิม', createdAt: '2026-12-20T01:00:00Z' }] });
+      route.value = '#/add?edit=n1';
+      const { getByLabelText, getByText } = render(<QuickAdd />);
+      const n = getByLabelText('โน้ต (ไม่บังคับ)') as HTMLInputElement;
+      expect(n.value).toBe('เดิม');
+      type(n, '');
+      fireEvent.click(getByText('บันทึก (คงหมวดเดิม)'));
+      await waitFor(() => expect(saveTx).toHaveBeenCalledTimes(1));
+      expect('note' in lastTx()).toBe(false);
+    });
+  });
+
 });

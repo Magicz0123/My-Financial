@@ -160,4 +160,16 @@ describe('Transactions', () => {
     await findByText(/คืนได้ไม่เกิน/);
     expect(state.value!.txs.some((x) => x.kind === 'refund')).toBe(false);
   });
+
+  it('shows the note as a muted line when present, escaped as text', () => {
+    state.value = { ...baseState(), txs: [{ id: 'n', createdAt: '2026-12-21T03:00:00Z', date: '2026-12-21', kind: 'expense', amount: 5000, walletId: 'w1', categoryId: 'c1', note: '<b>ฝากซื้อ</b>' }] };
+    const { container, getByText } = render(<Transactions />);
+    getByText('<b>ฝากซื้อ</b>');
+    expect(container.querySelector('b')).toBeNull();
+  });
+  it('shows no note line when there is none', () => {
+    const { container } = render(<Transactions />);
+    expect(container.querySelector('.tx-note')).toBeNull();
+  });
+
 });

@@ -12,15 +12,15 @@ const newId = () => `se-m-${Date.now().toString(36)}-${Math.random().toString(36
 function initialForm(e: StockEvent | undefined): Form {
   const r = (e ?? {}) as unknown as Record<string, unknown>;
   const f: Form = {};
-  for (const k of ['kind', 'market', 'symbol', 'date', 'orderRef', 'feeCurrency', 'walletId', ...ALL_NUM]) {
+  for (const k of ['kind', 'market', 'symbol', 'date', 'orderRef', 'note', 'feeCurrency', 'walletId', ...ALL_NUM]) {
     const v = r[k];
     f[k] = v === undefined || v === null ? '' : String(v);
   }
   return f;
 }
 
-/** ฟิลด์ที่ฟอร์มนี้เป็นเจ้าของ: ตอนแก้จะลบแล้วใส่ตามฟอร์ม (ช่องที่ล้างจึงหายไป รวมเรท) ส่วนที่เหลือ (note/estimated…) คงไว้ */
-const OWNED = [...ALL_NUM, 'market', 'symbol', 'orderRef', 'feeCurrency', 'walletId'];
+/** ฟิลด์ที่ฟอร์มนี้เป็นเจ้าของ: ตอนแก้จะลบแล้วใส่ตามฟอร์ม (ช่องที่ล้างจึงหายไป รวมเรท) ส่วนที่เหลือ (estimated…) คงไว้ */
+const OWNED = [...ALL_NUM, 'market', 'symbol', 'orderRef', 'note', 'feeCurrency', 'walletId'];
 /** ข้อมูลที่ผูกกับชนิดเดิม: เปลี่ยนชนิดแล้วไม่ควรติดไป */
 const KIND_BOUND = ['rate', 'rateSource', 'estimated', 'promoFree'];
 

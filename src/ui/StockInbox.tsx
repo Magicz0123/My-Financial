@@ -10,7 +10,7 @@ import { ALL_NUM, baseEvent, checkForm, FEES, label, StockFields, US_RATE_KINDS,
 function initialForm(it: InboxItem): Form {
   const d = it.draft as Record<string, unknown>;
   const f: Form = {};
-  for (const k of ['kind', 'market', 'symbol', 'date', 'orderRef', 'feeCurrency', 'walletId', ...ALL_NUM]) {
+  for (const k of ['kind', 'market', 'symbol', 'date', 'orderRef', 'note', 'feeCurrency', 'walletId', ...ALL_NUM]) {
     const v = d[k];
     f[k] = v === undefined || v === null ? '' : String(v);
   }
@@ -38,7 +38,6 @@ function build(it: InboxItem, f: Form, wallets: Wallet[]): Built {
   if (draft.kind === kind) {
     if (draft.estimated !== undefined) event.estimated = draft.estimated;
     if (draft.rateSource !== undefined && !US_RATE_KINDS.includes(kind)) event.rateSource = draft.rateSource;
-    if (draft.note) event.note = draft.note;
   }
   const bad = Object.keys(errors).length > 0 || missing.length > 0;
   return { event: bad ? null : (event as unknown as StockEvent), errors, missing, loose };

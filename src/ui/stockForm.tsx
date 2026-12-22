@@ -95,6 +95,7 @@ export function baseEvent(core: Core, f: Form, id: string, createdAt: string): R
   const event: Record<string, unknown> = { id, kind, date: f.date, createdAt, ...core.out };
   if (HAS_SYMBOL.includes(kind) && sym) event.symbol = sym;
   if (f.orderRef.trim()) event.orderRef = f.orderRef.trim();
+  if ((f.note ?? '').trim()) event.note = f.note.trim();
   if (HAS_SYMBOL.includes(kind) && (f.market === 'US' || f.market === 'TH')) event.market = f.market;
   if (event.market !== 'TH') delete event.companyTaxRate;
   if (US_RATE_KINDS.includes(kind)) {
@@ -188,6 +189,9 @@ export function StockFields({ prefix, f, errors, setField, wallets }: FieldsProp
           {(kind === 'deposit' || kind === 'withdraw') && <p class="muted small">{t('siWalletHint')}</p>}
           <label class="field">{label('orderRef')}
             <input type="text" autoComplete="off" value={f.orderRef} onInput={(e) => setField('orderRef', (e.currentTarget as HTMLInputElement).value)} />
+          </label>
+          <label class="field">{t('ntLabel')}
+            <input type="text" maxLength={200} autoComplete="off" value={f.note ?? ''} onInput={(e) => setField('note', (e.currentTarget as HTMLInputElement).value)} />
           </label>
         </>
       )}

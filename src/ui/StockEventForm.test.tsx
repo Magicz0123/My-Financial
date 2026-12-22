@@ -184,4 +184,26 @@ describe('StockEventForm', () => {
     await waitFor(() => expect(saveStockEvent).toHaveBeenCalledTimes(1));
     expect(saveStockEvent.mock.calls[0][0].symbol).toBe('NASDAQ:AAPL');
   });
+
+  it('saves an optional note on the event, and clearing it removes it', async () => {
+    const { getByLabelText, getByText } = render(<StockEventForm />);
+    pick(getByLabelText('ชนิด'), 'deposit');
+    pick(getByLabelText('วันที่'), '2026-12-15');
+    set(getByLabelText('จำนวนเงินบาท'), '1000');
+    pick(getByLabelText('บัญชีธนาคาร'), 'w2');
+    set(getByLabelText('โน้ต (ไม่บังคับ)'), '  เติมพอร์ต ');
+    fireEvent.click(getByText('บันทึก'));
+    await waitFor(() => expect(saveStockEvent).toHaveBeenCalledTimes(1));
+    expect(saveStockEvent.mock.calls[0][0]).toMatchObject({ note: 'เติมพอร์ต' });
+  });
+  it('editing prefills the note; clearing drops it', async () => {
+    stockEvents.value = [ev({ id: 'k', kind: 'buy', market: 'TH', symbol: 'PTT', shares: '1', price: '34', amount: '34', note: 'เก่า' })];
+    const { getByLabelText, getByText } = render(<StockEventForm id="k" />);
+    expect((getByLabelText('โน้ต (ไม่บังคับ)') as HTMLInputElement).value).toBe('เก่า');
+    set(getByLabelText('โน้ต (ไม่บังคับ)'), '');
+    fireEvent.click(getByText('บันทึก'));
+    await waitFor(() => expect(saveStockEvent).toHaveBeenCalledTimes(1));
+    expect('note' in saveStockEvent.mock.calls[0][0]).toBe(false);
+  });
+
 });
