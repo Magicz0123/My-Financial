@@ -156,5 +156,6 @@ describe('TaxYear cost method', () => {
     expect(b.getByTestId('tax-real-th').textContent).toContain('+฿1,500.00');
     expect(b.getByTestId('tax-real-th').textContent).toContain('คิดแบบต้นทุนเฉลี่ย');
     expect(b.getByTestId('tax-real-us').textContent).toContain('คิดแบบต้นทุนเฉลี่ย');
+    expect(b.getByTestId('tax-real-us').textContent).toContain('เปลี่ยนวิธีได้ที่หน้าพอร์ต');
   });
 });

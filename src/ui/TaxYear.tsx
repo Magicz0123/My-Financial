@@ -99,7 +99,7 @@ export function TaxYear() {
   const m = month || undefined;
   const method = costMethod.value; // ตามสวิตช์ในหน้าพอร์ต
   const ty: TaxYearData = taxYear(ledger.value, events, year, m, method);
-  const methodLabel = t(method === 'fifo' ? 'pfMethodNoteFifo' : 'pfMethodNoteAvg');
+  const methodLabel = `${t(method === 'fifo' ? 'pfMethodNoteFifo' : 'pfMethodNoteAvg')} · ${t('pfMethodChange')}`;
   const deds = deductionsYear(s?.txs ?? [], cats, s?.settings.deductionCaps ?? {}, year, m);
   const dateOf = (id: string) => { const e = events.find((x) => x.id === id); return e ? thaiShort(e.date) : id; };
   const heading = m ? t('tx2HeadMonth', strings.monthShort[m - 1], year) : t('tx2HeadYear', year);
