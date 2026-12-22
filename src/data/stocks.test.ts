@@ -397,6 +397,46 @@ describe('IndexedDB upgrade blocking', () => {
     S = await import('./store');
   }
 
+  it('a populated v2 database upgrades to v3 with every row intact', async () => {
+    const w = wallet('w-bank', 'normal');
+    const tx = { id: 't1', date: '2026-12-01', kind: 'expense', amount: 1250, walletId: 'w-bank', createdAt: '2026-12-01T00:00:00Z' };
+    const se = ev({ id: 'se-1', kind: 'buy', market: 'US', symbol: 'NASDAQ:AAPL', shares: '0.12345678', price: '199.99', rate: '34.123456' });
+    const ib = inbox('ib-1', { kind: 'dividend', net: '0.85' });
+    const queued = { k: 'stock_events:se-1', table: 'stock_events', row: se, seq: 1 };
+    const queuedTx = { k: 'txs:t1', table: 'txs', row: tx, seq: 2 };
+    await boot(async () => {
+      const v2 = await openDB('fin', 2, {
+        upgrade(d) {
+          for (const t of ['wallets', 'categories', 'txs', 'friends', 'bills', 'pending', 'stock_events', 'stock_inbox']) d.createObjectStore(t, { keyPath: 'id' });
+          for (const t of ['settings', 'overrides']) d.createObjectStore(t, { keyPath: 'key' });
+          d.createObjectStore('outbox', { keyPath: 'k' });
+        },
+      });
+      await v2.put('wallets', w);
+      await v2.put('txs', tx);
+      await v2.put('settings', { key: 'startDate', value: '2026-11-01' });
+      await v2.put('overrides', { key: 'week:2026-12-01', value: 5000 });
+      await v2.put('stock_events', se);
+      await v2.put('stock_inbox', ib);
+      await v2.put('outbox', queued);
+      await v2.put('outbox', queuedTx);
+      v2.close();
+    });
+    expect(S.state.value!.wallets).toEqual([w]);
+    expect(S.state.value!.txs).toEqual([tx]);
+    expect(S.state.value!.settings.startDate).toBe('2026-11-01');
+    expect(S.state.value!.overrides).toEqual({ 'week:2026-12-01': 5000 });
+    expect(S.stockEvents.value).toEqual([se]);
+    expect(S.stockInbox.value).toEqual([ib]);
+    expect(S.outboxCount.value).toBe(2);
+    const raw = await openDB('fin');
+    expect(raw.version).toBe(3);
+    expect(raw.objectStoreNames.contains('slip_previews')).toBe(true);
+    expect(await raw.getAll('outbox')).toEqual([queued, queuedTx]);
+    expect(await raw.getAll('stock_events')).toEqual([se]);
+    raw.close();
+  });
+
   it('an old open connection sets dbBlocked; once it closes the open resolves', async () => {
     await fresh();
     const old = await v1();
