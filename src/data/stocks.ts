@@ -7,7 +7,7 @@ import { portfolioSummary } from '../stocks/portfolio';
 import { parseDec, q, qToDecExact, toSatangForBudget } from '../stocks/num';
 import { t } from '../ui/strings';
 import { callApi } from './api';
-import { putFromServer, save, saveSlipPreview, saveTx, state, stockEvents, stockInbox } from './store';
+import { deleteSlipPreview, putFromServer, save, saveSlipPreview, saveTx, state, stockEvents, stockInbox } from './store';
 
 export { stockEvents, stockInbox };
 
@@ -240,12 +240,22 @@ export async function confirmInbox(item: InboxItem, edited: StockEvent): Promise
   if (tx) await saveTx(tx);
   else if (prevTx && !prevTx.deleted) await saveTx({ ...prevTx, deleted: true }); // เคยเป็นฝาก/ถอน แล้วแก้เป็นชนิดอื่น
   await save('stock_inbox', { ...item, status: 'confirmed' as const });
+  await dropPreview(item);
   return event;
 }
 
 export async function discardInbox(id: string): Promise<void> {
   const it = stockInbox.value.find((x) => x.id === id);
-  if (it) await save('stock_inbox', { ...it, status: 'discarded' as const });
+  if (!it) return;
+  await save('stock_inbox', { ...it, status: 'discarded' as const });
+  await dropPreview(it);
+}
+
+/** รายการนี้ตรวจเสร็จแล้ว: ลบรูปย่อของมัน เว้นแต่ยังมีใบรอตรวจอื่นใช้รูปเดียวกัน. ลบไม่ได้ก็ข้าม (เก็บกวาดตอนเปิดแอพ) */
+async function dropPreview(item: InboxItem): Promise<void> {
+  if (!item.imageHash) return;
+  if (stockInbox.value.some((x) => x.id !== item.id && x.status === 'review' && x.imageHash === item.imageHash)) return;
+  try { await deleteSlipPreview(item.imageHash); } catch { /* ไม่เป็นไร */ }
 }
 
 const normDec = (v: Dec | undefined): string => {
@@ -328,12 +338,15 @@ export async function resizeImage(f: File): Promise<SlipImage> {
   }
 }
 
-/** รูปย่อสำหรับดูในเครื่อง: JPEG ด้านยาวสุด ≤ 900 px คุณภาพ 0.7; ถอดรูปไม่ได้ → ใช้รูปที่ส่งไป */
+/** รูปที่ส่งไปใหญ่กว่านี้ (ความยาว base64) ไม่เก็บเป็นรูปย่อ: กินที่ในเครื่องมากเกินไป */
+const MAX_PREVIEW_FALLBACK = 1.5 * 1024 * 1024;
+
+/** รูปย่อสำหรับดูในเครื่อง: JPEG ด้านยาวสุด ≤ 900 px คุณภาพ 0.7; ถอดรูปไม่ได้ → ใช้รูปที่ส่งไปเมื่อไม่เกิน 1.5 MB ไม่งั้นไม่มีรูปย่อ */
 export async function makePreview(f: File, sent: SlipImage): Promise<string | null> {
   try {
     return 'data:image/jpeg;base64,' + await blobToBase64(await scaleJpeg(f, PREVIEW_SIDE, 0.7));
   } catch {
-    return `data:${sent.mime};base64,${sent.base64}`;
+    return sent.base64.length > MAX_PREVIEW_FALLBACK ? null : `data:${sent.mime};base64,${sent.base64}`;
   }
 }
 

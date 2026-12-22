@@ -90,6 +90,7 @@ export async function loadLocal(): Promise<void> {
     await loadStateOnly();
   }
   await refreshOutboxCount();
+  try { await pruneSlipPreviews(); } catch { /* เก็บกวาดไม่ได้ก็ไม่เป็นไร */ }
   // ไม่สร้าง "รอโอน" ยอดเหลือตอนโหลด: ข้อมูลในเครื่องอาจเก่า (อีกเครื่องอาจสร้าง/โอนไปแล้ว) — ทำหลัง pull สำเร็จเท่านั้น
 }
 
@@ -277,6 +278,22 @@ export async function discardLocal(): Promise<void> {
 
 export async function saveSlipPreview(p: SlipPreview): Promise<void> {
   await (await db()).put(PREVIEWS, p);
+}
+export async function deleteSlipPreview(hash: string): Promise<void> {
+  await (await db()).delete(PREVIEWS, hash);
+}
+/** ลบรูปย่อที่ไม่มีใบรอตรวจ (status 'review') ใช้แล้ว; คืนจำนวนที่ลบ */
+export async function pruneSlipPreviews(): Promise<number> {
+  const d = await db();
+  const tx = d.transaction(['stock_inbox', PREVIEWS], 'readwrite');
+  const keep = new Set<string>();
+  for (const it of (await tx.objectStore('stock_inbox').getAll()) as InboxItem[]) if (it.status === 'review' && it.imageHash) keep.add(it.imageHash);
+  let n = 0;
+  for (const h of (await tx.objectStore(PREVIEWS).getAllKeys()) as string[]) {
+    if (!keep.has(h)) { await tx.objectStore(PREVIEWS).delete(h); n++; }
+  }
+  await tx.done;
+  return n;
 }
 export async function getSlipPreview(hash: string): Promise<SlipPreview | undefined> {
   return (await db()).get(PREVIEWS, hash);

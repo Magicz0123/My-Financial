@@ -464,6 +464,39 @@ describe('live fix: slip previews', () => {
     expect(await S.getSlipPreview(await hex('a.jpg'))).toBeUndefined();
   });
 
+  it('makePreview never stores the original-file fallback when it is over 1.5 MB', async () => {
+    // jsdom ถอดรูปไม่ได้ (ไม่มี createImageBitmap) → ใช้รูปที่ส่งไปเป็นรูปย่อ เฉพาะเมื่อไม่ใหญ่เกิน
+    const f = new File(['x'], 'a.heic', { type: 'image/heic' });
+    const small = 'A'.repeat(1.5 * 1024 * 1024);
+    expect(await K.makePreview(f, { mime: 'image/heic', base64: small })).toBe('data:image/heic;base64,' + small);
+    expect(await K.makePreview(f, { mime: 'image/heic', base64: small + 'AAAA' })).toBeNull();
+  });
+
+  it('confirming or discarding an inbox item deletes its preview (not one still shared with another review row)', async () => {
+    await withWallets();
+    const a = inbox('pa'), b = inbox('pb'), c = { ...inbox('pc'), imageHash: 'h-shared' }, d = { ...inbox('pd'), imageHash: 'h-shared' };
+    for (const it of [a, b, c, d]) await S.save('stock_inbox', it);
+    for (const h of ['h-pa', 'h-pb', 'h-shared']) await S.saveSlipPreview({ hash: h, dataUrl: 'data:,' + h, createdAt: 'now' });
+    await K.confirmInbox(a, ev({ kind: 'buy', market: 'TH', symbol: 'PTT', shares: '1', price: '34' }));
+    await K.discardInbox('pb');
+    await K.discardInbox('pc');
+    expect(await S.getSlipPreview('h-pa')).toBeUndefined();
+    expect(await S.getSlipPreview('h-pb')).toBeUndefined();
+    expect(await S.getSlipPreview('h-shared')).toBeDefined(); // pd ยังรอตรวจอยู่
+    await K.discardInbox('pd');
+    expect(await S.getSlipPreview('h-shared')).toBeUndefined();
+  });
+
+  it('startup prunes previews whose hash is not on any review inbox row', async () => {
+    await S.save('stock_inbox', inbox('r1'));
+    await S.save('stock_inbox', { ...inbox('r2'), status: 'confirmed' as const });
+    await S.save('stock_inbox', { ...inbox('r3'), status: 'discarded' as const });
+    for (const h of ['h-r1', 'h-r2', 'h-r3', 'h-orphan']) await S.saveSlipPreview({ hash: h, dataUrl: 'data:,' + h, createdAt: 'now' });
+    await S.loadLocal();
+    expect(await S.getSlipPreview('h-r1')).toBeDefined();
+    for (const h of ['h-r2', 'h-r3', 'h-orphan']) expect(await S.getSlipPreview(h)).toBeUndefined();
+  });
+
   it('discardLocal clears previews', async () => {
     await S.saveSlipPreview({ hash: 'h1', dataUrl: 'data:,x', createdAt: 'now' });
     await S.discardLocal();
