@@ -130,7 +130,9 @@ const events = (b: ReturnType<typeof load>) => b.sheets.stock_events.grid.slice(
 
 describe('prices action', () => {
   const resolver: Resolver = (f) => {
-    if (f.includes('"CURRENCY:USDTHB","price")')) return '34.5123';
+    // Real Google: the "price" attribute is invalid for CURRENCY: pairs (#N/A); the bare form gives the rate.
+    if (f === '=GOOGLEFINANCE("CURRENCY:USDTHB")') return '34.5123';
+    if (f === '=GOOGLEFINANCE("CURRENCY:USDTHB","price")') return '#N/A';
     if (f.includes('NASDAQ:AAPL')) return '189.5';
     if (f.includes('NASDAQ:BAD')) return '#N/A';
     if (f.includes('CURRENCY:USDTHB') && f.includes('DATE(2026,12,21)')) return [['Date', 'Close'], ['12/17/2026', '34.40'], ['12/18/2026', '34.4567']];
@@ -179,6 +181,48 @@ describe('prices action', () => {
     expect(b.call({ token: T, action: 'prices', symbols: [], dates })).toEqual({ ok: false, error: 'bad_request' });
     expect(b.call({ token: T, action: 'prices', symbols: ['A")+X("'], dates: [] })).toEqual({ ok: false, error: 'bad_request' });
     expect(b.call({ token: T, action: 'prices', symbols: [], dates: ['not-a-date'] })).toEqual({ ok: false, error: 'bad_request' });
+  });
+});
+
+describe('USDTHB current-rate formula (live fix)', () => {
+  const OLD = '=GOOGLEFINANCE("CURRENCY:USDTHB","price")';
+  const NEW = '=GOOGLEFINANCE("CURRENCY:USDTHB")';
+  const resolver: Resolver = (f) => (f === NEW ? '34.1' : f === OLD ? '#N/A' : f.includes('AAPL') ? '189.5' : '');
+
+  it('writes the current rate without the "price" attribute; stocks keep "price"', () => {
+    const b = load({ resolver });
+    b.call({ token: T, action: 'prices', symbols: ['NASDAQ:AAPL'], dates: [] });
+    expect(b.sheets.prices.formulas['1,1']).toBe(NEW);
+    expect(b.sheets.prices.formulas['2,1']).toBe('=GOOGLEFINANCE("NASDAQ:AAPL","price")');
+  });
+
+  it('readPrices_ returns usdThb.now from the new cell', () => {
+    const b = load({ resolver });
+    const r = b.call({ token: T, action: 'prices', symbols: [], dates: [] });
+    expect(r.usdThb.now).toBe('34.1');
+  });
+
+  it('heals the old A1 form in place on an existing sheet (no duplicate row), then never rewrites again', () => {
+    const b = load({ resolver });
+    b.call({ token: T, action: 'prices', symbols: ['NASDAQ:AAPL'], dates: [] });
+    b.sheets.prices.formulas['1,1'] = OLD; // what a sheet made by the previous version holds
+    const r = b.call({ token: T, action: 'prices', symbols: ['NASDAQ:AAPL'], dates: [] });
+    expect(b.sheets.prices.formulas['1,1']).toBe(NEW);
+    expect(Object.values(b.sheets.prices.formulas).filter((f) => f.includes('CURRENCY:USDTHB'))).toEqual([NEW]);
+    expect(b.sheets.prices.formulas['2,1']).toBe('=GOOGLEFINANCE("NASDAQ:AAPL","price")');
+    expect(r.usdThb.now).toBe('34.1');
+    const n = b.sheets.prices.counters.setFormulas;
+    b.call({ token: T, action: 'prices', symbols: ['NASDAQ:AAPL'], dates: [] });
+    expect(b.sheets.prices.counters.setFormulas).toBe(n);
+  });
+
+  it('healing needs the lock: busy when the lock is held', () => {
+    const b = load({ resolver });
+    b.call({ token: T, action: 'prices', symbols: [], dates: [] });
+    b.sheets.prices.formulas['1,1'] = OLD;
+    b.state.lockOk = false;
+    expect(b.call({ token: T, action: 'prices', symbols: [], dates: [] })).toEqual({ ok: false, error: 'busy' });
+    expect(b.sheets.prices.formulas['1,1']).toBe(OLD);
   });
 });
 

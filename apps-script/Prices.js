@@ -1,5 +1,7 @@
 // 'prices' action. The 'prices' tab holds ONLY GOOGLEFINANCE formulas (no data).
 // Layout: column A, row 1 = CURRENCY:USDTHB, rows 2.. = one symbol per row (cell shows the price).
+//         The current rate is =GOOGLEFINANCE("CURRENCY:USDTHB") with no attribute: Google rejects "price" for
+//         CURRENCY: pairs (#N/A "parameter 2 is not valid"). A1 in the old "price" form is rewritten in place.
 //         column D, one block of PRICE_BLOCK_ROWS rows per date: the formula spills [Date, Close] rows to D:E.
 var PRICE_MAX_SYMBOLS = 50;
 var PRICE_MAX_DATES = 200;
@@ -7,7 +9,9 @@ var PRICE_BLOCK_ROWS = 8;
 var PRICE_LOOKBACK_DAYS = 5;
 var USDTHB = 'CURRENCY:USDTHB';
 
-function symFormula_(sym) { return '=GOOGLEFINANCE("' + sym + '","price")'; }
+function symFormula_(sym) {
+  return sym === USDTHB ? '=GOOGLEFINANCE("' + USDTHB + '")' : '=GOOGLEFINANCE("' + sym + '","price")';
+}
 
 function dateParts_(s) { return s.split('-').map(Number); }
 
@@ -56,13 +60,18 @@ function validPricesReq_(req) {
 
 // Reads the existing layout. sheet may be null (no tab yet).
 function priceLayout_(sheet) {
-  var L = { symRow: {}, nextSymRow: 2, dateRow: {}, nextDateRow: 1 };
+  // fxOldRow: row of a CURRENCY:USDTHB cell still in the old "price" form (always #N/A), to be rewritten.
+  var L = { symRow: {}, nextSymRow: 2, dateRow: {}, nextDateRow: 1, fxOldRow: 0 };
   if (!sheet) return L;
   var lastRow = Math.max(sheet.getLastRow(), 1);
   var aF = sheet.getRange(1, 1, lastRow, 1).getFormulas();
   for (var r = 0; r < aF.length; r++) {
-    var m = /^=GOOGLEFINANCE\("([^"]+)","price"\)$/.exec(aF[r][0]);
-    if (m) { L.symRow[m[1]] = r + 1; if (r + 2 > L.nextSymRow) L.nextSymRow = r + 2; }
+    var m = /^=GOOGLEFINANCE\("([^"]+)"(,"price")?\)$/.exec(aF[r][0]);
+    if (m) {
+      L.symRow[m[1]] = r + 1;
+      if (r + 2 > L.nextSymRow) L.nextSymRow = r + 2;
+      if (m[1] === USDTHB && m[2]) L.fxOldRow = r + 1;
+    }
   }
   var dF = sheet.getRange(1, 4, lastRow, 1).getFormulas();
   for (var q = 0; q < dF.length; q++) {
@@ -75,15 +84,16 @@ function priceLayout_(sheet) {
 function priceMissing_(L, req) {
   var syms = [USDTHB].concat(req.symbols).filter(function (s) { return !L.symRow[s]; });
   var dates = req.dates.filter(function (d) { return !L.dateRow[d]; });
-  return { syms: syms, dates: dates };
+  return { syms: syms, dates: dates, heal: L.fxOldRow > 0 };
 }
 
-// Caller holds the lock. Writes only what is missing (existing formulas are never rewritten).
+// Caller holds the lock. Writes only what is missing; the one rewrite is healing the old USDTHB "price" form.
 function writeMissingPrices_(ss, req) {
   var sheet = getOrCreateSheet_(ss, 'prices');
   ensureRows_(sheet, Math.max(sheet.getLastRow(), 1));
   var L = priceLayout_(sheet);
   var miss = priceMissing_(L, req);
+  if (miss.heal) sheet.getRange(L.fxOldRow, 1, 1, 1).setFormulas([[symFormula_(USDTHB)]]);
   miss.syms.forEach(function (sym) {
     var row = sym === USDTHB ? 1 : L.nextSymRow++;
     ensureRows_(sheet, row);
@@ -133,7 +143,7 @@ function pricesAction_(ss, req0) {
   // Lock only while writing missing formulas; cached reads never wait on it.
   var sheet = ss.getSheetByName('prices');
   var miss = priceMissing_(priceLayout_(sheet), req);
-  if (!sheet || miss.syms.length || miss.dates.length) {
+  if (!sheet || miss.syms.length || miss.dates.length || miss.heal) {
     var lock = LockService.getScriptLock();
     if (!lock.tryLock(LOCK_WAIT_MS)) return { ok: false, error: 'busy' };
     try {
