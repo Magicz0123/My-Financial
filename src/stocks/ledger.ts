@@ -10,12 +10,47 @@ export interface UsdLot { sourceId: string; date: DateStr; usdLeft: Q; thbCostLe
  * querySymbol = spelling to send to GOOGLEFINANCE: the most recent exchange-qualified spelling stored for this holding,
  * else the most recent spelling (trimmed + uppercased).
  */
-export interface Holding { market: Market; symbol: string; querySymbol: string; shares: Q; costNative: Q; costThb: Q; freeShares: Q; costThbIncomplete: boolean }
+export interface Holding {
+  market: Market; symbol: string; querySymbol: string; shares: Q; costNative: Q; costThb: Q; freeShares: Q; costThbIncomplete: boolean;
+  /** Every lot of this holding in entry order, fully sold ones included (sharesLeft 0). */
+  lots: StockLot[];
+  /** FIFO remaining cost = sum of the lots' remaining cost (THB: known parts only). */
+  fifoCostNative: Q; fifoCostThb: Q;
+  /** Some lot still held has an unknown THB cost. */
+  fifoCostThbIncomplete: boolean;
+}
+export type CostMethod = 'fifo' | 'avg';
+/**
+ * One buy (or free_share) = one lot, label '<SYMBOL> NN' numbered in entry order per holding.
+ * costNative/costThb = remaining cost (fees included as in the average path); costThb null = THB cost unknown.
+ */
+export interface StockLot {
+  lotId: string; label: string; date: DateStr; free: boolean; estimated: boolean;
+  sharesInitial: Q; sharesLeft: Q;
+  costNativeInitial: Q; costThbInitial: Q | null;
+  costNative: Q; costThb: Q | null;
+}
+/** Part of a lot used by a FIFO sell. all = the sell took the lot's last share. */
+export interface LotUse { lotId: string; label: string; shares: Q; costNative: Q; costThb: Q | null; all: boolean }
+/** Gain split: fromFxThb = cost sold (native) × rate at sale − THB cost sold; fromPriceThb = gainThb − fromFxThb. TH: all price. */
+export interface GainSplit { fromPriceThb: Q | null; fromFxThb: Q | null }
+export interface RealizedFifo extends GainSplit { costNative: Q; costThb: Q | null; gainNative: Q | null; gainThb: Q | null; lots: LotUse[] }
 /** THB fields are null when no rate was available (never guessed); gains are null on an oversell (history incomplete). */
 export interface Realized {
   eventId: string; date: DateStr; market: Market; symbol: string;
   proceedsNative: Q; costNative: Q; gainNative: Q | null;
   proceedsThb: Q | null; costThb: Q; gainThb: Q | null;
+  /** Average-cost split of gainThb. */
+  fromPriceThb: Q | null; fromFxThb: Q | null;
+  /** The same sale costed FIFO (oldest lot first). */
+  fifo: RealizedFifo;
+}
+/** A realized row as seen by one cost method: avg = the row itself; fifo = the FIFO cost/gain/split swapped in (plus lots). */
+export function realizedAs(r: Realized, method: CostMethod): Realized & { lots?: LotUse[] } {
+  if (method === 'avg') return r;
+  const f = r.fifo;
+  return { ...r, costNative: f.costNative, costThb: f.costThb ?? ZERO, gainNative: f.gainNative, gainThb: f.gainThb,
+    fromPriceThb: f.fromPriceThb, fromFxThb: f.fromFxThb, lots: f.lots };
 }
 export interface FxRealized { eventId: string; date: DateStr; usd: Q; thbCost: Q | null; thbReceived: Q | null; gainThb: Q | null; lots: { sourceId: string; usd: Q; thbCost: Q | null }[] }
 export interface DividendRow {
@@ -115,9 +150,45 @@ export function computeLedger(events: StockEvent[], dailyRate: (date: DateStr) =
     const market = marketOf(e), symbol = tickerOf(e.symbol), full = (e.symbol ?? '').trim().toUpperCase();
     const key = market + '|' + symbol;
     let h = holdings.get(key);
-    if (!h) { h = { market, symbol, querySymbol: full, shares: ZERO, costNative: ZERO, costThb: ZERO, freeShares: ZERO, costThbIncomplete: false }; holdings.set(key, h); }
+    if (!h) {
+      h = { market, symbol, querySymbol: full, shares: ZERO, costNative: ZERO, costThb: ZERO, freeShares: ZERO, costThbIncomplete: false,
+        lots: [], fifoCostNative: ZERO, fifoCostThb: ZERO, fifoCostThbIncomplete: false };
+      holdings.set(key, h);
+    }
     else if (full.includes(':') || !h.querySymbol.includes(':')) h.querySymbol = full;
     return h;
+  };
+  const addLot = (h: Holding, e: StockEvent, shares: Q, costNative: Q, costThb: Q | null, free: boolean, estimated: boolean) => {
+    h.lots.push({ lotId: e.id, label: `${h.symbol} ${String(h.lots.length + 1).padStart(2, '0')}`, date: e.date, free, estimated,
+      sharesInitial: shares, sharesLeft: shares, costNativeInitial: costNative, costThbInitial: costThb, costNative, costThb });
+  };
+  /** Take `shares` from the oldest lots still held (FIFO). Partial cut = lot cost × taken ÷ lot shares left, quantized. */
+  const takeFifo = (h: Holding, shares: Q) => {
+    let need = shares, costNative = ZERO, costThb: Q | null = ZERO;
+    const uses: LotUse[] = [];
+    for (const lot of h.lots) {
+      if (cmp(need, ZERO) <= 0) break;
+      if (isZero(lot.sharesLeft)) continue;
+      const all = cmp(need, lot.sharesLeft) >= 0;
+      const take = all ? lot.sharesLeft : need;
+      const cN = all ? lot.costNative : quant(div(mul(lot.costNative, take), lot.sharesLeft));
+      const cT = lot.costThb === null ? null : all ? lot.costThb : quant(div(mul(lot.costThb, take), lot.sharesLeft));
+      lot.costNative = sub(lot.costNative, cN);
+      if (lot.costThb !== null && cT !== null) lot.costThb = sub(lot.costThb, cT);
+      lot.sharesLeft = sub(lot.sharesLeft, take);
+      costNative = add(costNative, cN);
+      costThb = costThb !== null && cT !== null ? add(costThb, cT) : null;
+      uses.push({ lotId: lot.lotId, label: lot.label, shares: take, costNative: cN, costThb: cT, all });
+      need = sub(need, take);
+    }
+    return { costNative, costThb, uses };
+  };
+  const splitGain = (market: Market, costNative: Q, costThb: Q | null, gainThb: Q | null, rate: Q | null): GainSplit => {
+    if (gainThb === null) return { fromPriceThb: null, fromFxThb: null };
+    if (market === 'TH') return { fromPriceThb: gainThb, fromFxThb: ZERO };
+    if (!rate || costThb === null) return { fromPriceThb: null, fromFxThb: null };
+    const fx = sub(mul(costNative, rate), costThb);
+    return { fromPriceThb: sub(gainThb, fx), fromFxThb: fx };
   };
   /** shares field for trades: missing → missing_amount, bad → bad_value; either way the event is skipped. */
   const sharesOf = (e: StockEvent): Q | null => {
@@ -129,13 +200,14 @@ export function computeLedger(events: StockEvent[], dailyRate: (date: DateStr) =
 
   /** Draw USD from lots FIFO. thb = THB cost of known parts; unknown = some part could not be priced. */
   const draw = (e: StockEvent, usd: Q) => {
-    let need = usd, thb = ZERO, unknown = false;
+    let need = usd, thb = ZERO, unknown = false, est = false;
     const parts: { sourceId: string; usd: Q; thbCost: Q | null }[] = [];
     while (cmp(need, ZERO) > 0 && lots.length > 0) {
       const lot = lots[0];
       const all = cmp(need, lot.usdLeft) >= 0;
       const take = all ? lot.usdLeft : need;
       let part: Q | null = null;
+      if (lot.estimated) est = true;
       if (lot.thbCostLeft) {
         part = all ? lot.thbCostLeft : quant(div(mul(lot.thbCostLeft, take), lot.usdLeft));
         thb = add(thb, part);
@@ -148,11 +220,12 @@ export function computeLedger(events: StockEvent[], dailyRate: (date: DateStr) =
     }
     if (cmp(need, ZERO) > 0) {
       warn(e.id, 'missing_fx');
+      est = true;
       const r = shortfallRate(e);
       if (r) thb = add(thb, mul(need, r)); else unknown = true;
     }
     if (unknown) warn(e.id, 'missing_rate');
-    return { thb, unknown, parts };
+    return { thb, unknown, parts, est };
   };
 
   /** Fees of a trade: total in fee currency, and whether that is the trade currency. */
@@ -229,10 +302,12 @@ export function computeLedger(events: StockEvent[], dailyRate: (date: DateStr) =
         let costThb: Q;
         let incomplete = false;
         let feeThb: Q | null = null;
+        let lotEst = !!e.estimated || !!rate?.daily;
         if (market === 'US') {
           const usdDrawn = fee.same ? costNative : base;
           const d = draw(e, usdDrawn);
           costThb = d.thb; incomplete = d.unknown;
+          if (d.est) lotEst = true;
           if (fee.same) {
             if (!isZero(fee.total) && !d.unknown && !isZero(usdDrawn)) feeThb = quant(div(mul(d.thb, fee.total), usdDrawn));
           } else if (!isZero(fee.total)) { costThb = add(costThb, fee.total); feeThb = fee.total; }
@@ -244,6 +319,7 @@ export function computeLedger(events: StockEvent[], dailyRate: (date: DateStr) =
         h.costNative = add(h.costNative, costNative);
         h.costThb = add(h.costThb, costThb);
         if (incomplete) h.costThbIncomplete = true;
+        addLot(h, e, shares, costNative, incomplete ? null : costThb, false, lotEst);
         if (feeThb && !isZero(feeThb)) feesThb.push({ date: e.date, thb: feeThb });
         break;
       }
@@ -282,6 +358,7 @@ export function computeLedger(events: StockEvent[], dailyRate: (date: DateStr) =
         const over = cmp(shares, h.shares) > 0;
         if (over) warn(e.id, 'oversell');
         const sold = minQ(shares, h.shares);
+        const fifo = takeFifo(h, sold);
         let costNative = ZERO, costThb = ZERO;
         if (cmp(sold, ZERO) > 0) {
           const all = cmp(sold, h.shares) === 0;
@@ -293,10 +370,20 @@ export function computeLedger(events: StockEvent[], dailyRate: (date: DateStr) =
           h.costNative = sub(h.costNative, costNative);
           h.costThb = sub(h.costThb, costThb);
         }
+        const gainThb = !over && proceedsThb && !h.costThbIncomplete ? sub(proceedsThb, costThb) : null;
+        const fifoGainThb = !over && proceedsThb && fifo.costThb !== null ? sub(proceedsThb, fifo.costThb) : null;
+        const saleRate = market === 'US' ? rate?.r ?? null : null;
         realized.push({
           eventId: e.id, date: e.date, market, symbol: h.symbol,
           proceedsNative, costNative, gainNative: over ? null : sub(proceedsNative, costNative),
-          proceedsThb, costThb, gainThb: !over && proceedsThb && !h.costThbIncomplete ? sub(proceedsThb, costThb) : null,
+          proceedsThb, costThb, gainThb,
+          ...splitGain(market, costNative, costThb, gainThb, saleRate),
+          fifo: {
+            costNative: fifo.costNative, costThb: fifo.costThb,
+            gainNative: over ? null : sub(proceedsNative, fifo.costNative), gainThb: fifoGainThb,
+            ...splitGain(market, fifo.costNative, fifo.costThb, fifoGainThb, saleRate),
+            lots: fifo.uses,
+          },
         });
         if (isZero(h.shares)) h.costThbIncomplete = false;
         break;
@@ -339,6 +426,12 @@ export function computeLedger(events: StockEvent[], dailyRate: (date: DateStr) =
         const k = div(to, from);
         h.shares = mul(h.shares, k);
         h.freeShares = mul(h.freeShares, k);
+        // Lots still held are rescaled; fully sold lots keep their historical share counts.
+        for (const lot of h.lots) {
+          if (isZero(lot.sharesLeft)) continue;
+          lot.sharesInitial = mul(lot.sharesInitial, k);
+          lot.sharesLeft = mul(lot.sharesLeft, k);
+        }
         break;
       }
 
@@ -348,6 +441,7 @@ export function computeLedger(events: StockEvent[], dailyRate: (date: DateStr) =
         const h = holdingOf(e);
         h.shares = add(h.shares, s);
         h.freeShares = add(h.freeShares, s);
+        addLot(h, e, s, ZERO, ZERO, true, false);
         break;
       }
     }
@@ -356,6 +450,14 @@ export function computeLedger(events: StockEvent[], dailyRate: (date: DateStr) =
   const out = [...holdings.entries()]
     .filter(([, h]) => !isZero(h.shares))
     .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
-    .map(([, h]) => h);
+    .map(([, h]) => {
+      let n = ZERO, t = ZERO, inc = false;
+      for (const lot of h.lots) {
+        n = add(n, lot.costNative);
+        if (lot.costThb === null) { if (!isZero(lot.sharesLeft)) inc = true; } else t = add(t, lot.costThb);
+      }
+      h.fifoCostNative = n; h.fifoCostThb = t; h.fifoCostThbIncomplete = inc;
+      return h;
+    });
   return { holdings: out, usdLots: lots, realized, fx, dividends, feesThb, warnings };
 }
