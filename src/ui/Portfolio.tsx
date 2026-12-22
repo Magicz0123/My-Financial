@@ -1,9 +1,12 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
-import { dailyRate, ledger, portfolio, prices, pricesError, refreshPrices, setManualPrice, stockEvents, usdThbEffective } from '../data/stocks';
+import { bkkDate } from '../core/time';
+import { costMethod, dailyRate, ledger, portfolio, prices, pricesError, refreshPrices, setCostMethod, setManualPrice, stockEvents, usdThbEffective } from '../data/stocks';
+import { realizedAs, type CostMethod } from '../stocks/ledger';
 import { isPriceStale } from '../stocks/staleness';
 import { add, isZero, mul, q } from '../stocks/num';
-import type { Part, PortfolioRow } from '../stocks/portfolio';
+import type { LotRow, Part, PortfolioRow } from '../stocks/portfolio';
 import { tradeView } from '../stocks/tradeView';
+import { portfolioXirr, type XirrResult } from '../stocks/xirr';
 import type { Q, StockEvent } from '../stocks/types';
 import { strings, t } from './strings';
 import { label, NUM } from './stockForm';
@@ -37,6 +40,96 @@ function PartCard({ name, p, extra }: { name: string; p: Part; extra?: string })
   );
 }
 
+/** สวิตช์วิธีคิดต้นทุน: FIFO (lot) | แบบ Dime (เฉลี่ย) — จำไว้ในเครื่องนี้ */
+function MethodSwitch() {
+  const m = costMethod.value;
+  return (
+    <div class="pf-tabs" role="group" aria-label={t('pfMethodLabel')} data-testid="pf-method">
+      <button type="button" class="qa-tab" aria-pressed={m === 'fifo'} onClick={() => setCostMethod('fifo')}>{t('pfMethodFifo')}</button>
+      <button type="button" class="qa-tab" aria-pressed={m === 'avg'} onClick={() => setCostMethod('avg')}>{t('pfMethodAvg')}</button>
+    </div>
+  );
+}
+const methodNote = (m: CostMethod) => t(m === 'fifo' ? 'pfMethodNoteFifo' : 'pfMethodNoteAvg');
+
+/** ร้อยละต่อปีของ XIRR (อัตรา float สำหรับแสดงเท่านั้น) ผ่าน signedPct เหมือนตัวเลขอื่น */
+function XirrLine({ x }: { x: XirrResult }) {
+  return (
+    <p class="small" data-testid="pf-xirr">
+      {t('pfXirr')}{' '}
+      {x.rate === null
+        ? <span>— <span class="muted">{t(x.reason === 'short' ? 'pfXirrShort' : 'pfXirrNone')}</span></span>
+        : <strong>{signedPct(q(x.rate.toFixed(10)))}</strong>}
+      {x.rate !== null && x.estimated && <span class="badge badge-warn">{t('pfXirrEstimated')}</span>}
+    </p>
+  );
+}
+
+/** หนึ่ง lot: ชื่อ (แตะเพื่อแยกกำไรเป็นจากราคาหุ้น/ค่าเงิน), วันที่, เหลือ x จาก y, ต้นทุนต่อหุ้น, เรท (US), กำไร */
+function LotItem({ lot, us, cur, sold }: { lot: LotRow; us: boolean; cur: string; sold?: boolean }) {
+  const [open, setOpen] = useState(false);
+  const id = `pf-lot-split-${lot.lotId}`;
+  return (
+    <li class="pf-lot" data-testid={`pf-lot-${lot.lotId}`}>
+      <div class="pf-row-head">
+        {sold ? <strong>{lot.label}</strong> : (
+          <button type="button" class="btn-quiet pf-lot-name" aria-expanded={open} aria-controls={id}
+            aria-label={t('pfLotSplitAria', lot.label)} onClick={() => setOpen((v) => !v)}>{lot.label}</button>
+        )}
+        <span class="small muted">{thaiShort(lot.date)}</span>
+        {lot.free && <span class="badge">{t('pfLotFree')}</span>}
+        {lot.estimated && <span class="badge badge-warn">{t('pfLotEstimated')}</span>}
+      </div>
+      <p class="small muted pf-line">
+        <span>{sold ? t('pfLotShares', num(lot.sharesInitial, 4)) : t('pfLotLeft', num(lot.sharesLeft, 4), num(lot.sharesInitial, 4))}</span>
+        {lot.costPerShareNative && <span>{t('pfLotCost')} <Fig a={lot.costPerShareNative} text={`${num(lot.costPerShareNative)} ${cur}`} />{t('pfPerShare')}</span>}
+        {us && lot.rate && <span>{t('pfLotRate')} <Fig a={lot.rate} text={num(lot.rate)} /></span>}
+      </p>
+      {!sold && (lot.gainThb !== undefined
+        ? <p class="pf-line"><span><Fig a={lot.gainThb} text={signedBaht(lot.gainThb)} /> <span>{signedPct(lot.pct)}</span></span></p>
+        : <p class="small muted">{t('pfLotNoGain')}</p>)}
+      {!sold && (
+        <div id={id} data-testid={id} class="small">
+          {open && (lot.fromPriceThb !== undefined && lot.fromFxThb !== undefined ? (
+            <>
+              <p class="pf-line"><span>{t('pfFromPrice')} <Fig a={lot.fromPriceThb} text={signedBaht(lot.fromPriceThb)} /></span></p>
+              <p class="pf-line"><span>{t('pfFromFx')} <Fig a={lot.fromFxThb} text={signedBaht(lot.fromFxThb)} /></span></p>
+            </>
+          ) : <p class="muted">{t('pfLotNoGain')}</p>)}
+        </div>
+      )}
+    </li>
+  );
+}
+
+/** มุม FIFO: ปุ่มกาง lot ที่เหลือ + หัวข้อพับ "lot ที่ขายหมดแล้ว (n)" */
+function Lots({ row, cur }: { row: PortfolioRow; cur: string }) {
+  const [open, setOpen] = useState(false);
+  const lots = row.lots ?? [], sold = row.soldLots ?? [];
+  const id = `pf-lots-${row.market}-${row.symbol}`;
+  const us = row.market === 'US';
+  return (
+    <>
+      <button type="button" class="btn-quiet" aria-expanded={open} aria-controls={id} onClick={() => setOpen((v) => !v)}>
+        {open ? t('pfLotsHide') : t('pfLotsShow', lots.length)}
+      </button>
+      <div id={id} data-testid={`pf-lots-${row.symbol}`}>
+        {open && (
+          <>
+            <ul class="rows">{lots.map((l) => <LotItem key={l.lotId} lot={l} us={us} cur={cur} />)}</ul>
+            {sold.length > 0 && (
+              <details class="pf-lots-sold">
+                <summary>{t('pfLotsSold', sold.length)}</summary>
+                <ul class="rows">{sold.map((l) => <LotItem key={l.lotId} lot={l} us={us} cur={cur} sold />)}</ul>
+              </details>
+            )}
+          </>
+        )}
+      </div>
+    </>
+  );
+}
+
 function Holding({ row, now }: { row: PortfolioRow; now: Date }) {
   const [editing, setEditing] = useState(false);
   const [text, setText] = useState('');
@@ -57,9 +150,11 @@ function Holding({ row, now }: { row: PortfolioRow; now: Date }) {
         <strong>{row.symbol}</strong> <span class="badge">{row.market}</span>
         {(row.incomplete || row.valueThb === undefined) && <span class="badge badge-warn">{t('pfIncomplete')}</span>}
       </div>
-      <p class="small muted pf-line">
-        <span>{t('pfShares', num(row.shares, 4))}</span>
-        <span>{t('pfAvgCost', `${num(row.avgCostNative)} ${cur}`)}</span>
+      <p class="small muted pf-line" data-testid={`pf-dime-${row.symbol}`}>
+        <span>
+          {t('pfDimeCheckLead')} {t('pfDimeShares')} <Fig a={row.shares} text={num(row.shares, 4)} /> {t('pfSharesUnit')}
+          {' · '}{t('pfDimeAvg')} <Fig a={row.avgCostNative} text={`${num(row.avgCostNative)} ${cur}`} />{t('pfPerShare')}
+        </span>
       </p>
       {p ? (
         <p class="small muted pf-line">
@@ -75,6 +170,7 @@ function Holding({ row, now }: { row: PortfolioRow; now: Date }) {
       )}
       {p && needsManual && <p class="small" style={{ color: 'var(--warn)' }}>{t('pfPriceStale')}</p>}
       {thManual && <p class="small muted">{t('pfThManualNote')}</p>}
+      {row.lots && <Lots row={row} cur={cur} />}
       {needsManual && !thManual && !editing && <button type="button" class="btn-quiet" onClick={() => setEditing(true)}>{t('pfManualPrice')}</button>}
       {(editing || thManual) && (
         <div class="fieldwrap">
@@ -128,7 +224,35 @@ function TradeLines({ e }: { e: StockEvent }) {
   );
 }
 
+/** ขาย: กำไรตามมุมที่เลือก (แยกราคาหุ้น/ค่าเงินสำหรับหุ้น US) และในมุม FIFO บอก lot ที่ถูกตัด */
+function SaleLines({ e, method }: { e: StockEvent; method: CostMethod }) {
+  const raw = ledger.value.realized.find((x) => x.eventId === e.id);
+  if (!raw) return null;
+  const r = realizedAs(raw, method);
+  const prefix = r.symbol + ' ';
+  return (
+    <div class="small muted pf-hist-trade" data-testid="pf-hist-sale">
+      {method === 'fifo' && r.lots && r.lots.length > 0 && (
+        <p>
+          {t('pfHistLots')}{' '}
+          {r.lots.map((u, i) => (
+            <span key={u.lotId}>
+              {i > 0 && ' · '}{i > 0 && u.label.startsWith(prefix) ? u.label.slice(prefix.length) : u.label}{' '}
+              {u.all ? t('pfHistLotAll') : <>{t('pfHistLotPart')} <Fig a={u.shares} text={num(u.shares, 4)} /></>}
+            </span>
+          ))}
+        </p>
+      )}
+      <p>
+        {t('pfHistGain')} {r.gainThb ? <Fig a={r.gainThb} text={signedBaht(r.gainThb)} /> : <span class="badge badge-warn">{t('pfIncomplete')}</span>}
+        {r.market === 'US' && r.fromPriceThb && r.fromFxThb && <> {t('pfHistGainSplit', signedBaht(r.fromPriceThb), signedBaht(r.fromFxThb))}</>}
+      </p>
+    </div>
+  );
+}
+
 function History() {
+  const method = costMethod.value;
   const list = stockEvents.value.filter((e) => !e.deleted)
     .sort((a, b) => b.date.localeCompare(a.date) || b.createdAt.localeCompare(a.createdAt));
   if (list.length === 0) return <p class="muted">{t('pfHistoryEmpty')}</p>;
@@ -146,6 +270,7 @@ function History() {
               <span aria-hidden="true">✎</span>
             </a>
             {trade && <TradeLines e={e} />}
+            {e.kind === 'sell' && <SaleLines e={e} method={method} />}
           </li>
         );
       })}
@@ -183,6 +308,8 @@ export function Portfolio() {
   const missingPrice = [...p.stale, ...(noRate ? ['USD/THB'] : [])];
   const incomplete = tot.incomplete || missingPrice.length > 0 || p.incompleteCost.length > 0;
   const warns = ledger.value.warnings;
+  const xirr = portfolioXirr(events, ledger.value, dailyRate,
+    { valueThb: tot.valueThb, incomplete: p.th.incomplete || p.us.incomplete || p.usdCash.incomplete }, bkkDate(now));
   const staleHeld = p.rows.some((r) => { const pp = prices.value[r.symbol]; return !!pp && isPriceStale(pp.at, now); });
 
   return (
@@ -203,6 +330,8 @@ export function Portfolio() {
         <button type="button" class="qa-tab" aria-pressed={tab === 'hist'} onClick={() => setTab('hist')}>{t('pfTabHistory')}</button>
       </div>
 
+      <MethodSwitch />
+
       {tab === 'hist' ? <History /> : (
         <>
           {pricesError.value && <p class="muted small" role="status">{t('pfPricesError')}</p>}
@@ -216,6 +345,13 @@ export function Portfolio() {
               <span data-testid="pf-gain"><Fig a={tot.gainThb} text={signedBaht(tot.gainThb)} /></span>{' '}
               <span data-testid="pf-pct">{tot.pct ? <Fig a={mul(tot.pct, q(100))} text={signedPct(tot.pct)} /> : '—'}</span>
             </p>
+            <p class="small" data-testid="pf-realized">
+              {t('pfRealized')} <Fig a={tot.realizedThb} text={signedBaht(tot.realizedThb)} />{' '}
+              <span class="muted">{methodNote(tot.method)}</span>
+              {!isZero(tot.realizedFromFxThb) && <><br /><span class="muted">{t('pfRealizedSplit', signedBaht(tot.realizedFromPriceThb), signedBaht(tot.realizedFromFxThb))}</span></>}
+            </p>
+            <p class="small" data-testid="pf-unrealized">{t('pfUnrealized')} <Fig a={tot.unrealizedThb} text={signedBaht(tot.unrealizedThb)} /></p>
+            <XirrLine x={xirr} />
             <p class="small muted">{t('pfExactHint')}</p>
           </section>
 
@@ -233,7 +369,6 @@ export function Portfolio() {
           <ul class="rows pf-split">
             <li class="row"><span>{t('pfFromPrice')}</span><span data-testid="pf-fromPrice"><Fig a={tot.fromPriceThb} text={signedBaht(tot.fromPriceThb)} /></span></li>
             <li class="row"><span>{t('pfFromFx')}</span><span data-testid="pf-fromFx"><Fig a={tot.fromFxThb} text={signedBaht(tot.fromFxThb)} /></span></li>
-            <li class="row"><span>{t('pfRealized')}</span><span><Fig a={tot.realizedThb} text={signedBaht(tot.realizedThb)} /></span></li>
             <li class="row"><span>{t('pfDividends')}</span><span><Fig a={tot.dividendsNetThb} text={signedBaht(tot.dividendsNetThb)} /></span></li>
             <li class="row"><span>{t('pfFxRealized')}</span><span><Fig a={tot.fxRealizedThb} text={signedBaht(tot.fxRealizedThb)} /></span></li>
           </ul>

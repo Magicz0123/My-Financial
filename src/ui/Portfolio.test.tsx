@@ -268,3 +268,98 @@ describe('Portfolio', () => {
     expect(txt).toContain('รับจริง 345.00 บาท');
   });
 });
+
+describe('Portfolio cost method (FIFO lots / Dime average)', () => {
+  /** 1000 USD @35; AAPL 1@50, 1@60, 1@70; ขาย 1.5 @80 เรท 36 → FIFO ตัด lot 01 หมด + 02 ครึ่งหนึ่ง */
+  const lotEvents = (): StockEvent[] => [
+    ev({ id: 'f1', kind: 'fx_buy', thb: '35000', usd: '1000', rate: '35', date: '2026-01-10', createdAt: '2026-01-10T01:00:00Z' }),
+    ev({ id: 'b1', kind: 'buy', market: 'US', symbol: 'NASDAQ:AAPL', shares: '1', price: '50', date: '2026-01-11', createdAt: '2026-01-11T01:00:00Z' }),
+    ev({ id: 'b2', kind: 'buy', market: 'US', symbol: 'NASDAQ:AAPL', shares: '1', price: '60', date: '2026-02-01', createdAt: '2026-02-01T01:00:00Z' }),
+    ev({ id: 'b3', kind: 'buy', market: 'US', symbol: 'NASDAQ:AAPL', shares: '1', price: '70', date: '2026-03-01', createdAt: '2026-03-01T01:00:00Z' }),
+    ev({ id: 's1', kind: 'sell', market: 'US', symbol: 'NASDAQ:AAPL', shares: '1.5', price: '80', rate: '36', rateSource: 'slip', date: '2026-06-01', createdAt: '2026-06-01T01:00:00Z' }),
+  ];
+  afterEach(() => { stocks.costMethod.value = 'fifo'; });
+
+  it('defaults to FIFO; switching to Dime is remembered on this device and keeps the total', () => {
+    stockEvents.value = lotEvents();
+    setPrices();
+    const { getByRole, getByTestId } = render(<Portfolio />);
+    const fifoBtn = getByRole('button', { name: 'FIFO (lot)' });
+    const avgBtn = getByRole('button', { name: 'แบบ Dime (เฉลี่ย)' });
+    expect(fifoBtn.getAttribute('aria-pressed')).toBe('true');
+    expect(getByTestId('pf-realized').textContent).toContain('+฿1,520.00');
+    expect(getByTestId('pf-realized').textContent).toContain('คิดแบบ FIFO');
+    const gain = getByTestId('pf-gain').textContent;
+    fireEvent.click(avgBtn);
+    expect(avgBtn.getAttribute('aria-pressed')).toBe('true');
+    expect(mem.get('fin.stockCostMethod')).toBe('avg');
+    expect(getByTestId('pf-realized').textContent).toContain('+฿1,170.00');
+    expect(getByTestId('pf-realized').textContent).toContain('ต้นทุนเฉลี่ย');
+    expect(getByTestId('pf-gain').textContent).toBe(gain);
+    expect(getByTestId('pf-unrealized')).toBeTruthy();
+  });
+
+  it('shows the Dime check line (shares left, average cost per share) in both views', () => {
+    stockEvents.value = lotEvents();
+    setPrices();
+    const { getByTestId, getByRole } = render(<Portfolio />);
+    const line = () => getByTestId('pf-dime-AAPL').textContent!;
+    expect(line()).toContain('ตรวจกับ Dime:');
+    expect(line()).toContain('หุ้นคงเหลือ 1.5000 หุ้น');
+    expect(line()).toContain('ต้นทุนเฉลี่ย 60.00 USD/หุ้น');
+    fireEvent.click(getByRole('button', { name: 'แบบ Dime (เฉลี่ย)' }));
+    expect(line()).toContain('ต้นทุนเฉลี่ย 60.00 USD/หุ้น');
+  });
+
+  it('FIFO: expands remaining lots, sold-out lots collapsed, lot tap splits price/FX; Dime view has no lots', () => {
+    stockEvents.value = lotEvents();
+    setPrices();
+    const { getByRole, getByTestId, queryByRole } = render(<Portfolio />);
+    const toggle = getByRole('button', { name: 'ดู lot (2)' });
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
+    fireEvent.click(toggle);
+    expect(toggle.getAttribute('aria-expanded')).toBe('true');
+    const lots = getByTestId('pf-lots-AAPL');
+    expect(lots.textContent).toContain('AAPL 02');
+    expect(lots.textContent).toContain('เหลือ 0.5000 จาก 1.0000 หุ้น');
+    expect(lots.textContent).toContain('1 ก.พ. 2569');
+    expect(lots.textContent).toContain('AAPL 03');
+    expect(lots.textContent).toContain('เรท 35.00');
+    const sold = lots.querySelector('details')!;
+    expect(sold.querySelector('summary')!.textContent).toBe('lot ที่ขายหมดแล้ว (1)');
+    expect(sold.textContent).toContain('AAPL 01');
+    // AAPL 03: 1 × 60 × 36 = 2160 − 2450 = −290; fx = 70×36 − 2450 = +70 → price −360
+    const l3 = getByRole('button', { name: 'แยกกำไร AAPL 03 เป็นจากราคาหุ้น/ค่าเงิน' });
+    fireEvent.click(l3);
+    const split = getByTestId('pf-lot-split-b3').textContent!;
+    expect(split).toContain('จากราคาหุ้น −฿360.00');
+    expect(split).toContain('จากค่าเงิน +฿70.00');
+    fireEvent.click(getByRole('button', { name: 'แบบ Dime (เฉลี่ย)' }));
+    expect(queryByRole('button', { name: 'ดู lot (2)' })).toBeNull();
+  });
+
+  it('history: FIFO sell rows list the lots used and the gain split; Dime rows do not list lots', () => {
+    stockEvents.value = lotEvents();
+    setPrices();
+    const { getByText, getByRole, getAllByTestId } = render(<Portfolio />);
+    fireEvent.click(getByText('ประวัติ'));
+    const sellBox = () => getAllByTestId('pf-hist-trade')[0].parentElement!.textContent!;
+    expect(sellBox()).toContain('ตัดจาก (เก่าสุดก่อน): AAPL 01 หมด · 02 บางส่วน 0.5000');
+    expect(sellBox()).toContain('กำไร +฿1,520.00');
+    expect(sellBox()).toContain('ราคาหุ้น');
+    fireEvent.click(getByRole('button', { name: 'แบบ Dime (เฉลี่ย)' }));
+    expect(sellBox()).not.toContain('ตัดจาก');
+    expect(sellBox()).toContain('กำไร +฿1,170.00');
+  });
+
+  it('XIRR: a rate after 30 days of history, a dash before', () => {
+    stockEvents.value = lotEvents();
+    setPrices();
+    const { getByTestId, unmount } = render(<Portfolio />);
+    expect(getByTestId('pf-xirr').textContent).toMatch(/[+−]\d+\.\d\d%/);
+    unmount();
+    stockEvents.value = usEvents(); // เริ่ม 10 ธ.ค. — ยังไม่ถึง 30 วัน
+    const r2 = render(<Portfolio />);
+    expect(r2.getByTestId('pf-xirr').textContent).toContain('—');
+  });
+});
