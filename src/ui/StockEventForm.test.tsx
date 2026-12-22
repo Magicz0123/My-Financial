@@ -107,4 +107,10 @@ describe('StockEventForm', () => {
     const { getByText } = render(<StockEventForm id="nope" />);
     getByText('ไม่พบรายการนี้');
   });
+
+  it('I3: buy/sell amount is labelled as the trade value before fees', () => {
+    const { getByLabelText } = render(<StockEventForm />);
+    pick(getByLabelText('ชนิด'), 'sell');
+    expect(getByLabelText('มูลค่าซื้อขาย (ก่อนค่าธรรมเนียม)')).toBeTruthy();
+  });
 });

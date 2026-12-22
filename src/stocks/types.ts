@@ -13,7 +13,7 @@ export interface StockEvent {
   market?: Market;
   symbol?: string; // 'NASDAQ:AAPL' | 'PTT'
   shares?: Dec; price?: Dec;
-  amount?: Dec; // actual amount Dime! debited/credited, in the event's currency, if the slip shows it
+  amount?: Dec; // buy/sell: trade value BEFORE fees (shares × price as charged) in the trade currency, if the slip shows it; fees are separate
   thb?: Dec; usd?: Dec;
   rate?: Dec; // THB per 1 USD
   rateSource?: 'slip' | 'daily';
