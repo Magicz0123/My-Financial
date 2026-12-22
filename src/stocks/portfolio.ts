@@ -35,15 +35,19 @@ const mkPart = (value: Q, cost: Q, incomplete: boolean): Part => {
 /**
  * True profit (spec 5.3). All exact rationals, no rounding.
  * Rows with no price (or US rows with no usdThbNow) contribute neither value nor cost and mark their part incomplete.
+ * opts.rateEstimated: usdThbNow is a stand-in (latest daily close, not the current rate). US rows and USD cash are
+ * still valued with it (so they are not ฿0), but every part that used it is marked incomplete.
  * total.gainThb = unrealized (TH + US + USD cash) + realized + dividends net + realized FX.
  */
 export function portfolioSummary(
   ledger: Ledger,
   prices: Record<string, { price: Dec; at: string } | undefined>,
   usdThbNow: Dec | null,
+  opts: { rateEstimated?: boolean } = {},
 ): Portfolio {
   const tryQ = (d: Dec | null | undefined): Q | null => { if (d === null || d === undefined) return null; try { return q(d); } catch { return null; } };
   const rate = tryQ(usdThbNow);
+  const est = !!opts.rateEstimated && rate !== null;
   const th = { v: ZERO, c: ZERO, inc: false };
   const us = { v: ZERO, c: ZERO, inc: false };
   let fromPrice = ZERO, fromFx = ZERO;
@@ -64,6 +68,7 @@ export function portfolioSummary(
     const native = mul(h.shares, price);
     const valueThb = h.market === 'US' ? mul(native, rate!) : native;
     row.valueThb = valueThb;
+    if (h.market === 'US' && est) { acc.inc = true; row.incomplete = true; }
     if (h.costThbIncomplete) {
       // Partial cost against full value would fake a gain: exclude like an unpriced row.
       acc.inc = true; row.incomplete = true; incompleteCost.push(h.symbol); excluded = add(excluded, h.costThb); continue;
@@ -82,6 +87,7 @@ export function portfolioSummary(
   for (const lot of ledger.usdLots) {
     if (isZero(lot.usdLeft)) continue;
     if (rate === null || lot.thbCostLeft === null) { cash.inc = true; continue; }
+    if (est) cash.inc = true;
     cash.v = add(cash.v, mul(lot.usdLeft, rate)); cash.c = add(cash.c, lot.thbCostLeft);
   }
   fromFx = add(fromFx, sub(cash.v, cash.c));

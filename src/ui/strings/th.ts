@@ -433,6 +433,7 @@ export const th = {
   pfRefresh: 'ดึงราคาใหม่',
   pfIncompleteTitle: 'ไม่ครบ — ตัวเลขด้านบนยังไม่รวมบางส่วน',
   pfIncompleteNoPrice: (syms: string) => `ยังไม่มีราคา/เรท: ${syms}`,
+  pfRateEstimated: (date: string) => `ยังไม่มีเรท USD/THB ปัจจุบัน ใช้เรทปิดล่าสุด (${date}) แทน — ยอดดอลลาร์เป็นค่าประมาณ`,
   pfIncompleteCost: (syms: string) => `ต้นทุนบาทไม่ครบ: ${syms}`,
   pfIncompleteExcluded: (v: string) => `ต้นทุนที่ยังไม่นับรวม ${v}`,
   pfIncompleteOther: 'มีรายการที่ยังคิดเป็นบาทไม่ได้ (ดูคำเตือนด้านล่าง)',

@@ -35,6 +35,7 @@ beforeEach(() => {
   stocks.pricesError.value = null;
   stocks.prices.value = {};
   stocks.usdThb.value = null;
+  stocks.dailyRates.value = {};
   stockEvents.value = [];
 });
 afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals(); });
@@ -151,6 +152,20 @@ describe('Portfolio', () => {
     expect(n.textContent).toContain('ไม่ครบ');
     expect(n.textContent).toContain('PTT');
     expect(n.textContent).toContain('฿3,400.00');
+  });
+
+  it('no current USD/THB: USD figures use the latest daily close, marked ประมาณ, never ฿0', () => {
+    stockEvents.value = usEvents();
+    stocks.prices.value = { AAPL: { price: '60', at: '2026-12-21T03:05:00Z' } };
+    stocks.dailyRates.value = { '2026-12-19': '34' };
+    const { getByTestId, getByText } = render(<Portfolio />);
+    const n = getByTestId('pf-incomplete');
+    expect(n.textContent).toContain('ประมาณ');
+    expect(n.textContent).toContain('2026-12-19');
+    expect(n.textContent).not.toContain('ยังไม่มีราคา/เรท');
+    const usd = getByText('เงินดอลลาร์').closest('li')!;
+    expect(usd.textContent).toContain('฿1,700.00'); // 50 USD × 34
+    expect(usd.textContent).toContain('ไม่ครบ');
   });
 
   it('offers manual price when missing or older than 1 business day, and stores it as manual', () => {

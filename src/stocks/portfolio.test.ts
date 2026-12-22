@@ -151,4 +151,21 @@ describe('portfolioSummary', () => {
     expect(p.total.incomplete).toBe(true);
     expect(() => portfolioSummary(l, {}, '')).not.toThrow();
   });
+
+  it('an estimated rate (fallback daily close) still values US and USD cash, but marks them incomplete', () => {
+    const l = computeLedger([
+      fxBuy('1000', '32000', '32'),
+      ev({ kind: 'buy', ...AAPL, shares: '5', price: '100' }), // 500 USD left as cash
+    ], noRate);
+    const p = portfolioSummary(l, { AAPL: { price: '110', at } }, '34', { rateEstimated: true });
+    expect(p.us.valueThb).toEqual(q(18700)); // 550 × 34
+    expect(p.usdCash.valueThb).toEqual(q(17000)); // 500 × 34, not ฿0
+    expect(p.us.incomplete).toBe(true);
+    expect(p.usdCash.incomplete).toBe(true);
+    expect(p.total.incomplete).toBe(true);
+    expect(p.total.excludedCostThb).toEqual(q(0));
+    const exact = portfolioSummary(l, { AAPL: { price: '110', at } }, '34');
+    expect(exact.usdCash.incomplete).toBe(false);
+    expect(exact.total.incomplete).toBe(false);
+  });
 });

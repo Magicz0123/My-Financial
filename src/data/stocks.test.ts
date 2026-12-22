@@ -299,7 +299,8 @@ describe('stocks data layer', () => {
     await K.saveStockEvent(ev({ id: 'x1', kind: 'fx_sell', usd: '1', thb: '34', date: '2026-11-05' }));
     handler = (b) => ({ ok: true, prices: {}, usdThb: { now: '33', at: 'a' }, daily: {} });
     await K.refreshPrices(new Date('2026-12-21T05:00:00Z'));
-    expect(calls.find((c) => c.action === 'prices').dates).toEqual(['2026-11-04', '2026-11-05']);
+    // + today in Bangkok: no current rate is known yet, so ask for a recent close as a fallback
+    expect(calls.find((c) => c.action === 'prices').dates).toEqual(['2026-11-04', '2026-11-05', '2026-12-21']);
     // US buy with slip rate and no fx lot: ledger cost uses the slip rate without a daily date
     expect(K.ledger.value.holdings.find((h) => h.symbol === 'AAPL')!.costThb).toEqual({ n: 1700n, d: 1n });
   });
@@ -334,6 +335,34 @@ describe('stocks data layer', () => {
     expect(rows[0]).toMatchObject({ symbol: 'AAPL', lastPrice: '70' });
     expect(rows[0].valueThb).toEqual({ n: 2450n, d: 1n });
     expect(K.ledger.value.warnings.map((w) => w.code)).not.toContain('oversell');
+  });
+
+  it('no current USD/THB: portfolio falls back to the latest daily close (estimated), not ฿0', async () => {
+    await K.saveStockEvent(ev({ id: 'f1', kind: 'fx_buy', usd: '100', thb: '3500', rate: '35', date: '2026-12-10' }));
+    await K.saveStockEvent(ev({ id: 'b1', kind: 'buy', market: 'US', symbol: 'NASDAQ:AAPL', shares: '1', amount: '50', rate: '35', date: '2026-12-11' }));
+    K.prices.value = { AAPL: { price: '60', at: '2026-12-21T03:00:00Z' } };
+    K.dailyRates.value = { '2026-12-20': '34', '2026-12-18': '33' };
+    expect(K.usdThb.value).toBeNull();
+    expect(K.usdThbEffective.value).toEqual({ now: '34', estimated: true, date: '2026-12-20' });
+    const p = K.portfolio.value;
+    expect(p.usdCash.valueThb).toEqual({ n: 1700n, d: 1n }); // 50 USD × 34
+    expect(p.usdCash.incomplete).toBe(true);
+    expect(p.rows[0].valueThb).toEqual({ n: 2040n, d: 1n }); // 60 × 34
+    K.usdThb.value = { now: '35', at: '2026-12-21T03:00:00Z' };
+    expect(K.usdThbEffective.value).toEqual({ now: '35', estimated: false });
+    expect(K.portfolio.value.usdCash.incomplete).toBe(false);
+  });
+
+  it('refreshPrices asks today (Bangkok) when USD is held but no current rate is known, and not once it is', async () => {
+    await K.saveStockEvent(ev({ id: 'f1', kind: 'fx_buy', usd: '100', thb: '3500', rate: '35', date: '2026-12-10' }));
+    handler = (b) => ({ ok: true, prices: {}, usdThb: { now: null, at: '2026-12-21T17:30:00Z' }, daily: Object.fromEntries(b.dates.map((d: string) => [d, '34.2'])) });
+    await K.refreshPrices(new Date('2026-12-21T17:30:00Z')); // 00:30 on 12-22 in Bangkok
+    expect(calls.filter((c) => c.action === 'prices')[0].dates).toEqual(['2026-12-22']);
+    expect(K.usdThbEffective.value).toEqual({ now: '34.2', estimated: true, date: '2026-12-22' });
+    handler = () => ({ ok: true, prices: {}, usdThb: { now: '34.5', at: '2026-12-21T18:00:00Z' }, daily: {} });
+    await K.refreshPrices(new Date('2026-12-21T18:00:00Z'));
+    await K.refreshPrices(new Date('2026-12-21T18:05:00Z'));
+    expect(calls.filter((c) => c.action === 'prices')[2].dates).toEqual([]);
   });
 
   it('refreshPrices is single-flight', async () => {

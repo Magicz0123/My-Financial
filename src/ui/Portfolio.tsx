@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
-import { dailyRate, ledger, portfolio, prices, pricesError, refreshPrices, setManualPrice, stockEvents, usdThb } from '../data/stocks';
+import { dailyRate, ledger, portfolio, prices, pricesError, refreshPrices, setManualPrice, stockEvents, usdThbEffective } from '../data/stocks';
 import { isPriceStale } from '../stocks/staleness';
 import { add, isZero, mul, q } from '../stocks/num';
 import type { Part, PortfolioRow } from '../stocks/portfolio';
@@ -176,7 +176,10 @@ export function Portfolio() {
   const tot = p.total;
   const events = stockEvents.value;
   const usdLeft = ledger.value.usdLots.reduce((a, l) => add(a, l.usdLeft), q(0));
-  const noRate = usdThb.value === null && p.rows.some((r) => r.market === 'US');
+  const fx = usdThbEffective.value;
+  const holdsUsd = p.rows.some((r) => r.market === 'US') || !isZero(usdLeft);
+  const noRate = fx === null && holdsUsd;
+  const rateEst = fx?.estimated && holdsUsd ? fx.date : null; // ใช้เรทปิดรายวันล่าสุดแทนเรทปัจจุบัน
   const missingPrice = [...p.stale, ...(noRate ? ['USD/THB'] : [])];
   const incomplete = tot.incomplete || missingPrice.length > 0 || p.incompleteCost.length > 0;
   const warns = ledger.value.warnings;
@@ -220,9 +223,10 @@ export function Portfolio() {
             <section class="si-note" data-testid="pf-incomplete" role="status">
               <strong>{t('pfIncompleteTitle')}</strong>
               {missingPrice.length > 0 && <p class="small">{t('pfIncompleteNoPrice', missingPrice.join(', '))}</p>}
+              {rateEst && <p class="small" data-testid="pf-rate-est">{t('pfRateEstimated', rateEst)}</p>}
               {p.incompleteCost.length > 0 && <p class="small">{t('pfIncompleteCost', p.incompleteCost.join(', '))}</p>}
               {!isZero(tot.excludedCostThb) && <p class="small">{t('pfIncompleteExcluded', baht(tot.excludedCostThb))}</p>}
-              {missingPrice.length === 0 && p.incompleteCost.length === 0 && <p class="small">{t('pfIncompleteOther')}</p>}
+              {missingPrice.length === 0 && p.incompleteCost.length === 0 && !rateEst && <p class="small">{t('pfIncompleteOther')}</p>}
             </section>
           )}
 

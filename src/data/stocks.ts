@@ -62,7 +62,21 @@ export function setManualPrice(symbol: string, text: string, now: Date = new Dat
 export const dailyRate = (date: DateStr): Dec | null => dailyRates.value[date] ?? null;
 
 export const ledger = computed(() => computeLedger(stockEvents.value, dailyRate));
-export const portfolio = computed(() => portfolioSummary(ledger.value, prices.value, usdThb.value?.now ?? null));
+/**
+ * เรทที่ใช้คิดมูลค่าดอลลาร์: USDTHB ปัจจุบัน ถ้าไม่มี (ชีตให้ #N/A) ใช้เรทปิดรายวันล่าสุดที่รู้แทน (estimated = ประมาณ)
+ * ไม่มีทั้งคู่ → null
+ */
+export const usdThbEffective = computed<{ now: Dec; estimated: false } | { now: Dec; estimated: true; date: DateStr } | null>(() => {
+  const u = usdThb.value;
+  if (u) return { now: u.now, estimated: false };
+  const d = dailyRates.value;
+  const last = Object.keys(d).filter((k) => isDec(d[k])).sort().pop();
+  return last ? { now: d[last], estimated: true, date: last } : null;
+});
+export const portfolio = computed(() => {
+  const r = usdThbEffective.value;
+  return portfolioSummary(ledger.value, prices.value, r?.now ?? null, { rateEstimated: !!r?.estimated });
+});
 
 const SYMBOL_RE = /^[A-Za-z0-9:._-]{1,32}$/;
 const MAX_SYMBOLS = 50;
@@ -100,8 +114,11 @@ async function doRefreshPrices(now: Date): Promise<void> {
   }
   const have = dailyRates.value;
   const cutoff = settledBefore(now);
-  const dates = [...new Set(stockEvents.value.filter(needsDaily).map((e) => e.date))]
-    .filter((d) => have[d] === undefined || d > cutoff).sort();
+  const want = stockEvents.value.filter(needsDaily).map((e) => e.date);
+  // ถือดอลลาร์อยู่ (หุ้น US หรือเงินสด USD) แต่ยังไม่มีเรทปัจจุบัน → ขอเรทปิดของวันนี้ (เวลาไทย) ไว้เป็นเรทสำรอง
+  const holdsUsd = ledger.value.holdings.some((h) => h.market === 'US') || ledger.value.usdLots.some((l) => l.usdLeft.n > 0n);
+  if (holdsUsd && !usdThb.value) want.push(bkkDate(now));
+  const dates = [...new Set(want)].filter((d) => have[d] === undefined || d > cutoff).sort();
   const symbols = [...bySym.keys()];
   const rounds = Math.max(1, Math.ceil(symbols.length / MAX_SYMBOLS), Math.ceil(dates.length / MAX_DATES));
   try {
