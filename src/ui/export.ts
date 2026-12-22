@@ -53,8 +53,9 @@ export function taxCsvRows(ty: TaxYear, deds: Ded[], dateOf: (eventId: string) =
     for (const r of b.rows) rows.push([sec, r.symbol, r.date, note ?? '', exactCell(r.gainThb), inc(r.gainThb === null)]);
     rows.push([sec, t('tx2CsvTotal'), '', note ?? '', exactCell(b.gainThb), inc(b.incomplete)]);
   };
-  real(t('tx2RealUS'), ty.realizedUS);
-  real(t('tx2RealTH'), ty.realizedTH, t('tx2ThExempt'));
+  const method = t(ty.method === 'fifo' ? 'pfMethodNoteFifo' : 'pfMethodNoteAvg');
+  real(t('tx2RealUS'), ty.realizedUS, method);
+  real(t('tx2RealTH'), ty.realizedTH, `${method} · ${t('tx2ThExempt')}`);
   total(t('tx2Free'), ty.freeSharesThb.total, ty.freeSharesThb.incomplete);
   total(t('tx2Fx'), ty.fxGainThb.total, ty.fxGainThb.incomplete);
   total(t('tx2Fees'), ty.feesThb.total, ty.feesThb.incomplete);
