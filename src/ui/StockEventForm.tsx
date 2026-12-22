@@ -4,7 +4,7 @@ import { state, stockEvents } from '../data/store';
 import type { StockEvent } from '../stocks/types';
 import { navigate } from './router';
 import { t } from './strings';
-import { ALL_NUM, baseEvent, checkForm, StockFields, US_RATE_KINDS, type Form } from './stockForm';
+import { ALL_NUM, baseEvent, checkForm, prefillDailyRate, StockFields, US_RATE_KINDS, type Form } from './stockForm';
 
 const nowIso = () => new Date().toISOString();
 const newId = () => `se-m-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
@@ -16,6 +16,8 @@ function initialForm(e: StockEvent | undefined): Form {
     const v = r[k];
     f[k] = v === undefined || v === null ? '' : String(v);
   }
+  // เรทที่เคยเติมจากชีต: ยังไม่แก้ → คงเป็นเรทรายวัน (ประมาณ)
+  if (e?.rateSource === 'daily' && e.rate) { f._rateDaily = e.rate; f._rateStatus = 'ok'; }
   return f;
 }
 
@@ -59,6 +61,8 @@ export function StockEventForm({ id }: { id?: string }) {
     const next: Record<string, unknown> = { ...base, ...baseEvent(core, f, eventId, created), createdAt: created };
     // หุ้น US: rateSource 'slip' เฉพาะเมื่อมีเรท; ล้างเรทแล้ว → ไม่มี rateSource (ใช้เรทรายวัน)
     if (US_RATE_KINDS.includes(core.kind) && next.rate === undefined) delete next.rateSource;
+    // ซื้อ/ขาย/หุ้นฟรี: "ประมาณ" มาจากเรทรายวันเท่านั้น (ปันผลอาจประมาณจากยอดสุทธิ จึงคงไว้)
+    if (core.kind !== 'dividend' && US_RATE_KINDS.includes(core.kind) && next.rateSource !== 'daily') delete next.estimated;
     return next as unknown as StockEvent;
   };
 
@@ -92,7 +96,7 @@ export function StockEventForm({ id }: { id?: string }) {
         <a class="btn-quiet" href="#/stocks" aria-label={t('qaClose')}>✕</a>
       </div>
       <form class="si-item" onSubmit={submit} noValidate>
-        <StockFields prefix="sf" f={f} errors={core.errors} setField={(k, v) => setF((p) => ({ ...p, [k]: v }))} wallets={wallets} />
+        <StockFields prefix="sf" f={f} errors={core.errors} setField={(k, v) => { setF((p) => ({ ...p, [k]: v })); prefillDailyRate(k, { ...f, [k]: v }, setF); }} wallets={wallets} />
         {core.missing.length > 0 && <p id="sf-missing" class="muted small" role="status">{t('siHintMissing', core.missing.join(', '))}</p>}
         {dup && !dupAcked && (
           <>

@@ -1,10 +1,18 @@
 import type { Wallet } from '../core/types';
-import { parseDec } from '../stocks/num';
-import type { StockEvent, StockEventKind } from '../stocks/types';
+import { fetchDailyRate } from '../data/stocks';
+import { parseDec, q } from '../stocks/num';
+import { tradeView } from '../stocks/tradeView';
+import type { Q, StockEvent, StockEventKind } from '../stocks/types';
+import { num } from './stockFmt';
 import { strings, t } from './strings';
 
 /** ส่วนฟอร์มรายการหุ้นที่ใช้ร่วมกัน: หน้ารอตรวจสลิป (StockInbox) และหน้าเพิ่ม/แก้เอง (StockEventForm) */
 export type Form = Record<string, string>;
+/*
+ * ช่องภายในของฟอร์ม (ขึ้นต้นด้วย _ ไม่บันทึก):
+ * _rateDaily = เรทของวันนั้นจากชีตที่เติมให้ (ผู้ใช้ไม่แก้ → rateSource 'daily' + estimated),
+ * _rateStatus = '' | 'loading' | 'ok' | 'fail'
+ */
 
 export const KINDS: StockEventKind[] = ['buy', 'sell', 'dividend', 'fx_buy', 'fx_sell', 'deposit', 'withdraw', 'split', 'free_share'];
 export const FEES = ['commission', 'vat', 'otherFee'];
@@ -100,11 +108,55 @@ export function baseEvent(core: Core, f: Form, id: string, createdAt: string): R
   if (event.market !== 'TH') delete event.companyTaxRate;
   if (US_RATE_KINDS.includes(kind)) {
     if (event.market !== 'US') delete event.rate;
-    if (event.rate !== undefined) event.rateSource = 'slip';
+    if (event.rate !== undefined) {
+      const daily = !!f._rateDaily && f.rate.trim() === f._rateDaily;
+      event.rateSource = daily ? 'daily' : 'slip';
+      if (daily) event.estimated = true;
+    }
   }
   if ((kind === 'buy' || kind === 'sell') && (f.feeCurrency === 'USD' || f.feeCurrency === 'THB')) event.feeCurrency = f.feeCurrency;
   if (kind === 'deposit' || kind === 'withdraw') event.walletId = f.walletId;
   return event;
+}
+
+const RATE_TRIGGERS = ['date', 'kind', 'market'];
+/** ควรเติมเรทของวันนั้นไหม: หุ้น US ชนิดที่มีช่องเรท มีวันที่จริง และช่องเรทยังว่าง */
+export function wantsDailyRate(f: Form): boolean {
+  return isKind(f.kind) && US_RATE_KINDS.includes(f.kind) && f.market === 'US' && realDate(f.date) && (f.rate ?? '').trim() === '';
+}
+
+/**
+ * หลังผู้ใช้แก้ช่อง k (ฟอร์มใหม่ = next): ถ้าควรเติมเรท ดึงเรทของวันนั้นแล้วเติมผ่าน apply
+ * เติมเฉพาะเมื่อวันที่ยังเป็นวันเดิมและช่องเรทยังว่าง (ไม่ทับเรทที่ผู้ใช้พิมพ์)
+ */
+export function prefillDailyRate(k: string, next: Form, apply: (fn: (cur: Form) => Form) => void): void {
+  if (!RATE_TRIGGERS.includes(k) || !wantsDailyRate(next)) return;
+  const date = next.date;
+  apply((cur) => ({ ...cur, _rateStatus: 'loading' }));
+  void fetchDailyRate(date).then((r) => apply((cur) => {
+    if (cur.date !== date) return cur; // เปลี่ยนวันแล้ว: รอบใหม่จัดการเอง
+    if ((cur.rate ?? '').trim() !== '') return { ...cur, _rateStatus: '' };
+    return r ? { ...cur, rate: r, _rateDaily: r, _rateStatus: 'ok' } : { ...cur, _rateStatus: 'fail' };
+  }));
+}
+
+const posQ = (v: string | undefined): Q | null => {
+  try { const x = q((v ?? '').trim()); return x.n > 0n ? x : null; } catch { return null; }
+};
+
+/** บรรทัด "รวมที่จ่ายจริง ≈ …" / "รับจริง ≈ …" จากฟอร์ม (แสดงผลเท่านั้น) */
+function liveTotal(f: Form): string | null {
+  const kind = f.kind;
+  if (kind !== 'buy' && kind !== 'sell') return null;
+  const e: Partial<StockEvent> = {
+    kind, symbol: f.symbol, market: f.market === 'US' || f.market === 'TH' ? f.market : undefined,
+    shares: f.shares, price: f.price, amount: f.amount, commission: f.commission, vat: f.vat, otherFee: f.otherFee,
+    feeCurrency: f.feeCurrency === 'USD' || f.feeCurrency === 'THB' ? f.feeCurrency : undefined,
+  };
+  const v = tradeView(e, posQ(f.rate));
+  if (!v?.total) return null;
+  const s = `${num(v.total)} ${strings.curName[v.cur]}`;
+  return kind === 'buy' ? t('skTotalPaid', s) : t('skNetReceived', s);
 }
 
 interface FieldsProps {
@@ -129,8 +181,12 @@ export function StockFields({ prefix, f, errors, setField, wallets }: FieldsProp
           onInput={(e) => setField(k, (e.currentTarget as HTMLInputElement).value)} />
       </label>
       {errors[k] && <span id={errId(k)} class="error small" role="alert">{errors[k]}</span>}
+      {k === 'rate' && f._rateStatus === 'loading' && f.rate.trim() === '' && <span class="muted small" role="status">{t('skRateLoading')}</span>}
+      {k === 'rate' && !!f._rateDaily && f.rate.trim() === f._rateDaily && <span class="muted small" role="status">{t('skRateDaily')}</span>}
+      {k === 'rate' && f._rateStatus === 'fail' && f.rate.trim() === '' && <span class="muted small" role="status">{t('skRateFail')}</span>}
     </div>
   );
+  const total = liveTotal(f);
   return (
     <>
       <label class="field">{label('kind')}
@@ -169,6 +225,7 @@ export function StockFields({ prefix, f, errors, setField, wallets }: FieldsProp
             </>
           )}
           {nums.map(renderNum)}
+          {total && <p class="muted small" role="status">{total}</p>}
           {(kind === 'buy' || kind === 'sell') && (
             <label class="field">{label('feeCurrency')}
               <select value={f.feeCurrency} onChange={(e) => setField('feeCurrency', (e.currentTarget as HTMLSelectElement).value)}>
