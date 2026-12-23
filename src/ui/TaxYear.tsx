@@ -119,7 +119,7 @@ export function TaxYear() {
     <main class="page tax-page">
       <div class="qa-head">
         <h1 class="title">{t('tx2Title')}</h1>
-        <a class="btn-quiet no-print" href="#/stocks" aria-label={t('tx2Back')}>✕</a>
+        <a class="btn-quiet no-print" href="#/tax" aria-label={t('tx2Back')}>✕</a>
       </div>
       <AnimalScene animal="squirrel" mood={squirrelMood(yearDeds)} />
       <p class="muted small tax-disclaimer" role="note">{t('tx2Disclaimer')}</p>

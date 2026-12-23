@@ -142,10 +142,10 @@ describe('Portfolio', () => {
   it('has icon buttons to the other pages; the original themes also get the tax page', () => {
     const { container } = render(<Portfolio />);
     const links = [...container.querySelectorAll('.tiles a')];
-    expect(links.map((a) => a.getAttribute('href'))).toEqual(['#/stocks/gain', '#/stocks/history', '#/stocks/new', '#/stocks/tax']);
+    expect(links.map((a) => a.getAttribute('href'))).toEqual(['#/stocks/gain', '#/stocks/history', '#/stocks/new', '#/tax']);
     for (const a of links) expect(a.textContent).not.toBe('');
     act(() => applyTheme('animals'));
-    expect([...container.querySelectorAll('.tiles a')].map((a) => a.getAttribute('href'))).not.toContain('#/stocks/tax'); // อยู่ในเมนูล่างแล้ว
+    expect([...container.querySelectorAll('.tiles a')].map((a) => a.getAttribute('href'))).not.toContain('#/tax'); // อยู่ในเมนูล่างแล้ว
     act(() => applyTheme('wheat'));
   });
 

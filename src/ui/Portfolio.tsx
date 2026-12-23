@@ -460,7 +460,7 @@ export function Portfolio() {
         <Tile href="#/stocks/gain" icon="pie" text={t('pfGainTitle')} />
         <Tile href="#/stocks/history" icon="clock" text={t('pfTabHistory')} />
         <Tile href="#/stocks/new" icon="plus" text={t('pfAdd')} />
-        {theme.value !== 'animals' && <Tile href="#/stocks/tax" icon="acorn" text={t('tabTax')} />}
+        {theme.value !== 'animals' && <Tile href="#/tax" icon="acorn" text={t('tabTax')} />}
       </nav>
 
       <div class="list-head">

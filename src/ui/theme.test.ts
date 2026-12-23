@@ -54,7 +54,7 @@ describe('animals theme', () => {
     ['#/', 'otter'], ['', 'otter'], ['#/wallets', 'otter'], ['#/settings', 'otter'], ['#/settings/budget', 'otter'], ['#/bills', 'otter'],
     ['#/tx', 'beaver'], ['#/budget', 'beaver'], ['#/budget/cat/x', 'beaver'], ['#/add', 'beaver'], ['#/add?edit=1', 'beaver'], ['#/categories', 'beaver'], ['#/categories/c1', 'beaver'],
     ['#/stocks', 'owl'], ['#/stocks/hold/US/AAPL', 'owl'], ['#/stocks/new', 'owl'], ['#/stocks/edit/a', 'owl'], ['#/stocks/inbox', 'owl'], ['#/summary', 'otter'],
-    ['#/stocks/tax', 'squirrel'], ['#/goal', 'tortoise'], ['#/goal/new', 'tortoise'], ['#/goal/a/edit', 'tortoise'],
+    ['#/stocks/tax', 'squirrel'], ['#/tax', 'squirrel'], ['#/tax/income/k5', 'squirrel'], ['#/goal', 'tortoise'], ['#/goal/new', 'tortoise'], ['#/goal/a/edit', 'tortoise'],
   ])('%s → %s', (path, animal) => expect(animalFor(path)).toBe(animal));
 
   it('follows the route while the animals theme is on, theme-color included', () => {

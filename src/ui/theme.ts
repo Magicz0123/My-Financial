@@ -32,7 +32,7 @@ export function loadTheme(): ThemeId {
 
 /** หน้าไหนเป็นของสัตว์ตัวไหน: นาก = หน้าแรกและหน้าทั่วไป, บีเวอร์ = รายการ, นกฮูก = หุ้น, กระรอก = ภาษี, เต่า = เป้าหมาย */
 export function animalFor(path: string): Animal {
-  if (path === '#/stocks/tax') return 'squirrel';
+  if (path === '#/stocks/tax' || path === '#/tax' || path.startsWith('#/tax/')) return 'squirrel';
   if (path === '#/goal' || path.startsWith('#/goal/')) return 'tortoise';
   if (path === '#/stocks' || path.startsWith('#/stocks/')) return 'owl';
   if (path === '#/close/flag') return 'beaver';

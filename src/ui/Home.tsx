@@ -2,6 +2,7 @@ import { useState } from 'preact/hooks';
 import { closedOf, closeStreak, missedYesterday, tomorrowBudget, withDay } from '../core/closeDay';
 import { effectOf } from '../core/effects';
 import { friendBalances } from '../core/friends';
+import { taxReminder } from '../core/incomeTax';
 import { formatBaht } from '../core/money';
 import { monthStatus } from '../core/month';
 import { bkkDate, firstMonthKey } from '../core/time';
@@ -16,6 +17,7 @@ import { CardIcon, Icon } from './Icon';
 import { navigate } from './router';
 import { otterMood, weekShare } from './sceneMood';
 import { configVersion, Setup } from './Setup';
+import { thaiShort } from './stockFmt';
 import { strings, t } from './strings';
 import { theme } from './theme';
 
@@ -100,6 +102,7 @@ export function Home() {
   const over = w.shown < 0;
   const closedDays = closedOf(s.settings.closedDays), closed = closedDays.includes(today), streak = closeStreak(closedDays, today);
   const missed = notStarted ? null : missedYesterday(s, now);
+  const taxDue = taxReminder(s, today);
   const animals = theme.value === 'animals';
   const firstMonth = Number(firstMonthKey(s.settings.startDate).slice(5, 7));
 
@@ -145,6 +148,7 @@ export function Home() {
       {missed && <MissedDay key={missed} s={s} day={missed} today={today} />}
 
       <section class="cards">
+        {taxDue && <a class="card" href="#/tax"><CardIcon emoji="🌰" name="acorn" /><span>{t(taxDue.kind === 'year' ? 'txgRemindYear' : 'txgRemindHalf', taxDue.year + 543, thaiShort(taxDue.date), taxDue.days)}</span></a>}
         {(owedToMe > 0 || iOwe > 0) && (
           <a class="card" href="#/friends"><CardIcon emoji="👥" name="users" /><span>{t('friendsCard', formatBaht(owedToMe), formatBaht(iOwe))}</span></a>
         )}

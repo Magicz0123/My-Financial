@@ -33,7 +33,7 @@ describe('bottom tab bar (animals theme)', () => {
   it('has the five main pages and marks the open one', () => {
     applyTheme('animals');
     const { container } = render(<App />);
-    expect(hrefs(bar(container))).toEqual(['#/', '#/tx', '#/stocks', '#/goal', '#/stocks/tax']);
+    expect(hrefs(bar(container))).toEqual(['#/', '#/tx', '#/stocks', '#/goal', '#/tax']);
     for (const href of hrefs(bar(container))) {
       act(() => navigate(href!));
       const on = [...bar(container)!.querySelectorAll('[aria-current="page"]')];

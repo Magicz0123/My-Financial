@@ -16,6 +16,7 @@ import { QuickAdd } from './QuickAdd';
 import { route } from './router';
 import { StockEventForm } from './StockEventForm';
 import { StockInbox } from './StockInbox';
+import { Tax } from './Tax';
 import { TaxYear } from './TaxYear';
 import { Summary } from './Summary';
 import { Settings } from './Settings';
@@ -55,6 +56,7 @@ function Page() {
   if (route.value === '#/bills') return <Bills />;
   if (route.value === '#/stocks/inbox') return <StockInbox />;
   if (route.value === '#/stocks' || /^#\/stocks\/(gain$|history$|hold\/)/.test(route.value)) return <Portfolio />;
+  if (route.value === '#/tax' || route.value.startsWith('#/tax/')) return <Tax />;
   if (route.value === '#/stocks/tax') return <TaxYear />;
   if (route.value === '#/stocks/new') return <StockEventForm key="new" />;
   if (route.value.startsWith('#/stocks/edit/')) {

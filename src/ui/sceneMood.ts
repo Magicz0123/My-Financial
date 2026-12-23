@@ -1,4 +1,5 @@
 import { closedOf } from '../core/closeDay';
+import type { TaxResult } from '../core/incomeTax';
 import type { SavingsGoal } from '../core/types';
 import { addDays, bkkDate } from '../core/time';
 import type { AppState, DateStr, Satang, Tx } from '../core/types';
@@ -66,6 +67,16 @@ export function tortoiseMood({ goal, percent, reached }: { goal: Pick<SavingsGoa
     cls: reached ? 'up smile' : '', walk: percent,
     text: reached ? t('scTortoiseDone') : pin ? t('scTortoisePin', pin) : t('scTortoiseWalk'),
     computer: /คอม|โน้?ต ?บุ๊?ค|โน้?ต ?บุ๊?ก|computer|laptop|notebook|macbook|\bpc\b/i.test(goal.name),
+  };
+}
+
+/** ลูกโอ๊กในโพรง = ลดหย่อนที่ใช้เทียบกับรายได้ (นอกจากส่วนตัว 60,000) เต็มโพรงที่ 30% */
+export function taxMood(r: Pick<TaxResult, 'due' | 'tax' | 'gross' | 'allow' | 'donations'>, filled: boolean): Mood {
+  if (!filled) return { cls: '', text: t('scTaxStart'), acorns: 0 };
+  const share = (r.allow + r.donations - 60000 * 100) / Math.max(1, r.gross);
+  return {
+    cls: r.due < 0 ? 'goldon smile' : '', acorns: Math.max(0, Math.min(ACORNS, Math.round((share / 0.3) * ACORNS))),
+    text: t(r.due < 0 ? 'scTaxRefund' : r.due > 0 ? 'scTaxOwe' : 'scTaxEven'),
   };
 }
 

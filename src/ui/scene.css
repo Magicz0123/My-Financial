@@ -10,6 +10,8 @@
 .scene.short[data-animal-scene="owl"] .scene-art svg { aspect-ratio: 390 / 250; top: calc(-100% * 28 / 180); }
 .scene.short[data-animal-scene="beaver"] { aspect-ratio: 390 / 186; }
 .scene.short[data-animal-scene="beaver"] .scene-art svg { aspect-ratio: 390 / 256; top: calc(-100% * 52 / 186); }
+.scene.short[data-animal-scene="squirrel"] { aspect-ratio: 390 / 190; }
+.scene.short[data-animal-scene="squirrel"] .scene-art svg { aspect-ratio: 390 / 250; top: calc(-100% * 34 / 190); }
 .scene.short[data-animal-scene="otter"] { aspect-ratio: 390 / 165; }
 .scene.short[data-animal-scene="otter"] .scene-art svg { aspect-ratio: 390 / 262; top: calc(-100% * 62 / 165); }
 .scene .bgs { will-change: transform; }

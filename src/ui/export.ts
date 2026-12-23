@@ -23,8 +23,9 @@ export function csvFilename(year: number, month?: number): string {
 }
 
 /** ดาวน์โหลดผ่านลิงก์ชั่วคราว (ไม่ส่งข้อมูลออกนอกเครื่อง) */
-export function downloadCsv(filename: string, csv: string): void {
-  const url = URL.createObjectURL(csvBlob(csv));
+export const downloadCsv = (filename: string, csv: string): void => downloadBlob(filename, csvBlob(csv));
+export function downloadBlob(filename: string, blob: Blob): void {
+  const url = URL.createObjectURL(blob);
   try {
     const a = document.createElement('a');
     a.href = url; a.download = filename;
