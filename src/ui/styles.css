@@ -284,6 +284,34 @@ details[open] > .alert .ic:last-child { transform: rotate(90deg); }
 .tax-step small { grid-column: 2 / 4; font-size: 13px; color: var(--muted); }
 .tax-step.off { color: var(--muted); }
 
+/* อ่านจากรูป */
+.scan-btn { position: relative; display: flex; align-items: center; gap: 12px; min-height: 64px; margin: 0 0 12px; padding: 10px 16px; border-radius: var(--r-card); background: var(--accent); color: var(--on-accent); cursor: pointer; }
+.scan-btn > span:nth-child(2) { flex: 1; min-width: 0; }
+.scan-btn small { display: block; font-size: 14px; }
+.scan-btn .dot { background: var(--on-accent); }
+.scan-btn > .ic { width: 18px; }
+.scan-btn:focus-within { outline: 3px solid var(--accent); outline-offset: 2px; }
+.reading { justify-items: center; text-align: center; padding: 28px 16px; }
+.reading .shot { width: auto; max-width: 100%; height: 220px; }
+.reading .bar { width: 100%; }
+.shot { display: block; width: 100%; border-radius: 10px; }
+.shot-dots { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; margin: 0 0 12px; }
+.shot-dots i { width: 28px; height: 6px; border-radius: 3px; background: var(--track); }
+.shot-dots .ok { background: var(--accent); }
+.shot-dots .skip { background: var(--muted); }
+.shot-dots .now { outline: 2px solid var(--accent); outline-offset: 2px; }
+.shot-card { grid-template-columns: 96px minmax(0, 1fr); gap: 14px; align-items: start; }
+.shot-card.zoom { grid-template-columns: minmax(0, 1fr); }
+.shot-zoom { padding: 0; border: 0; background: none; color: var(--muted); font: inherit; cursor: zoom-in; }
+.shot-zoom .shot { max-height: 200px; object-fit: cover; object-position: top; }
+.zoom .shot-zoom { cursor: zoom-out; }
+.zoom .shot { max-height: none; }
+.shot-form { display: grid; gap: 8px; min-width: 0; }
+.shot-form input { width: 100%; }
+.shot-form .shot-amt { font-family: var(--font-num); font-size: 24px; }
+.shot-form .need input { border-color: var(--warn); }
+.qa-cat.likely { border: 2px solid var(--accent); }
+
 /* เป้าหมาย */
 .goal-row b { color: var(--accent); }
 .goal-more { margin-top: 12px; }

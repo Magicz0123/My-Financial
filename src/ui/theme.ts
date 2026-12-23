@@ -37,7 +37,7 @@ export function animalFor(path: string): Animal {
   if (path === '#/stocks' || path.startsWith('#/stocks/')) return 'owl';
   if (path === '#/close/flag') return 'beaver';
   if (path === '#/budget' || path.startsWith('#/budget/')) return 'beaver';
-  if (path === '#/tx' || path === '#/categories' || path.startsWith('#/categories/') || path === '#/add' || path.startsWith('#/add?')) return 'beaver';
+  if (path === '#/tx' || path === '#/categories' || path.startsWith('#/categories/') || path === '#/add' || path === '#/scan' || path.startsWith('#/add?')) return 'beaver';
   return 'otter';
 }
 

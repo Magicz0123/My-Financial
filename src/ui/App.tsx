@@ -15,6 +15,7 @@ import { Portfolio } from './Portfolio';
 import { QuickAdd } from './QuickAdd';
 import { route } from './router';
 import { StockEventForm } from './StockEventForm';
+import { Scan } from './Scan';
 import { StockInbox } from './StockInbox';
 import { Tax } from './Tax';
 import { TaxYear } from './TaxYear';
@@ -64,6 +65,7 @@ function Page() {
     return <StockEventForm key={id} id={id} />;
   }
   if (route.value === '#/budget' || route.value.startsWith('#/budget/')) return <Budget />;
+  if (route.value === '#/scan') return <Scan />;
   if (route.value === '#/close' || route.value.startsWith('#/close/')) return <CloseDay />;
   if (route.value === '#/goal' || route.value.startsWith('#/goal/')) return <Goal />;
   if (route.value === '#/summary') return <Summary />;

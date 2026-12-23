@@ -6,7 +6,7 @@ import { configVersion } from './Setup';
 import { t } from './strings';
 import { theme } from './theme';
 
-const isForm = (p: string) => /^#\/(add($|\?)|stocks\/(new$|edit\/))/.test(p);
+const isForm = (p: string) => /^#\/(add($|\?)|scan$|stocks\/(new$|edit\/))/.test(p);
 
 /** หน้าย่อยของพอร์ตและเป้าหมายยังนับเป็นแท็บเดิม */
 const tabOf = (p: string) => (/^#\/stocks\/(gain$|history$|hold\/)/.test(p) ? '#/stocks' : p.startsWith('#/goal/') ? '#/goal' : /^#\/budget($|\/)/.test(p) ? '#/tx' : /^#\/(tax\/|stocks\/tax$)/.test(p) ? '#/tax' : /^#\/close($|\/)/.test(p) ? '#/' : p);

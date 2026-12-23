@@ -8,9 +8,10 @@ import type { AppState, Category, Satang, Split, Tx } from '../core/types';
 import { DIVIDEND_TX } from '../data/dividends';
 import { newId, save, saveTx, state } from '../data/store';
 import { flash } from './flash';
-import { leftText } from './Budget';
+import { BudgetHint, leftText } from './Budget';
 import { Icon, type IconName } from './Icon';
 import { navigate, route } from './router';
+import { ScanButton } from './Scan';
 import { strings, t } from './strings';
 import { Kv } from './SubPage';
 
@@ -41,6 +42,12 @@ export function expenseCatsByUse(s: AppState): Category[] {
     .map((c, i) => ({ c, i, n: uses.get(c.id) ?? 0 }))
     .sort((a, b) => b.n - a.n || a.i - b.i)
     .map((x) => x.c);
+}
+
+/** หมวดย่อยแสดงชื่อหมวดหลักนำหน้า */
+export function categoryLabel(s: AppState, c: Category): string {
+  const p = c.parentId ? s.categories.find((x) => x.id === c.parentId) : undefined;
+  return p ? `${p.name}›${c.name}` : c.name;
 }
 
 export function QuickAdd() {
@@ -88,10 +95,6 @@ export function QuickAdd() {
   const amount = parseBaht(amountText);
   const walletId = walletPick && wallets.some((w) => w.id === walletPick) ? walletPick : lastWallet;
   const nameOf = (id: string) => s.friends.find((f) => f.id === id)?.name ?? '';
-  const label = (c: Category) => {
-    const p = c.parentId ? s.categories.find((x) => x.id === c.parentId) : undefined;
-    return p ? `${p.name}›${c.name}` : c.name;
-  };
 
   // ยอดหาร: เท่ากันรวมตัวเรา หรือกำหนดเองรายคน
   let splits: Split[] | null = null;
@@ -123,13 +126,6 @@ export function QuickAdd() {
   const counts = tab === 'expense' && mode !== 'savings' && mode !== 'extra' && date >= week.weekStart && date <= today;
   const mine = amount === null ? 0 : mode === 'split' ? amount - (splits ?? []).reduce((a, x) => a + x.amount, 0) : amount;
   const budgetFor = (c: Category) => (counts ? week.rows.find((r) => r.id === (c.parentId ?? c.id)) : undefined);
-  const hintOf = (c: Category) => {
-    const r = budgetFor(c);
-    if (!r) return null;
-    const over = r.used + mine - r.cap;
-    return over > 0 ? <small class="t-over">{t('bgWillOver', formatBaht(over))}</small> : <small class="muted">{t('bgLeft', formatBaht(Math.max(0, r.cap - r.used)))}</small>;
-  };
-
   async function commit(tx: Omit<Tx, 'id' | 'createdAt'>) {
     if (busyRef.current) return;
     busyRef.current = true;
@@ -207,6 +203,8 @@ export function QuickAdd() {
         <h1 class="title">{orig ? t('qaEditTitle') : t('qaTitle')}</h1>
         <a class="btn-quiet" href={back} aria-label={t('qaClose')}>✕</a>
       </div>
+
+      {!orig && !topupTo && <ScanButton />}
 
       <div class="qa-tabs" role="group" aria-label={t('qaTabsLabel')}>
         {(['expense', 'income', 'transfer'] as Tab[]).map((k) => (
@@ -318,7 +316,7 @@ export function QuickAdd() {
               <div class="qa-cats">
                 {shown.map((c) => (
                   <button key={c.id} type="button" class="qa-cat" data-testid="cat" disabled={!!blocker || busy} onClick={() => tapCategory(c.id)}>
-                    <span class="qa-cat-emoji" aria-hidden="true">{c.emoji}</span><span>{label(c)}{hintOf(c)}</span>
+                    <span class="qa-cat-emoji" aria-hidden="true">{c.emoji}</span><span>{categoryLabel(s, c)}<BudgetHint r={budgetFor(c)} more={mine} /></span>
                   </button>
                 ))}
               </div>

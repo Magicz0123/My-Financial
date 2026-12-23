@@ -1,5 +1,5 @@
 import { useRef, useState } from 'preact/hooks';
-import { budgetCats, budgetsOf, budgetTone, budgetWeek, toSplit } from '../core/catBudget';
+import { budgetCats, budgetsOf, budgetTone, budgetWeek, toSplit, type BudgetRow } from '../core/catBudget';
 import { effectOf } from '../core/effects';
 import { floorBaht, formatBaht, parseBaht } from '../core/money';
 import { spendKeyOf } from '../core/spend';
@@ -24,6 +24,13 @@ const bahtText = (v: number) => String(v / 100).replace(/\.(\d)$/, '.$10');
 
 /** ข้อความงบที่เหลือ บอกเป็นคำเสมอ ไม่พึ่งสีอย่างเดียว */
 export const leftText = (used: Satang, cap: Satang) => (used > cap ? t('bgOver', formatBaht(used - cap)) : used === cap ? t('bgExact') : t('bgLeft', formatBaht(cap - used)));
+
+/** ใต้ชื่อหมวดก่อนแตะบันทึก: เหลือ หรือจะเกินเท่าไร ถ้าจดเพิ่มอีก more */
+export function BudgetHint({ r, more }: { r: BudgetRow | undefined; more: Satang }) {
+  if (!r) return null;
+  const over = r.used + more - r.cap;
+  return over > 0 ? <small class="t-over">{t('bgWillOver', formatBaht(over))}</small> : <small class="muted">{t('bgLeft', formatBaht(Math.max(0, r.cap - r.used)))}</small>;
+}
 
 function Bar({ used, cap }: { used: Satang; cap: Satang }) {
   return <span class={`bar ${budgetTone(used, cap)}`} aria-hidden="true"><i style={{ width: `${cap > 0 ? Math.max(0, Math.min(100, (used / cap) * 100)) : 0}%` }} /></span>;
