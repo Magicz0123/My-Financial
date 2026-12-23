@@ -115,6 +115,8 @@ export const th = {
   wlTypes: { cash: 'เงินสด', bank: 'ธนาคาร', ewallet: 'อีวอลเล็ต' },
   wlRoles: { normal: 'ใช้จ่ายทั่วไป', savings: 'เงินออม', extra: 'รายได้พิเศษ', investment: 'ลงทุน' },
   walletNegative: (v: string) => `ติดลบ ${v}`,
+  wlPortfolioValue: 'มูลค่าพอร์ตหุ้น ตามราคาล่าสุด (รวมดอลลาร์คงเหลือ)',
+  wlPortfolioTransfers: (v: string) => `ยอดฝาก/ถอนที่บันทึกในแอพ ${v} (ไม่รวมในยอดนี้)`,
   walletNoWallets: 'ยังไม่มีกระเป๋า',
   walletReconcile: 'ปรับยอดให้ตรงจริง',
   walletReconcileActual: 'ยอดจริง (บาท)',

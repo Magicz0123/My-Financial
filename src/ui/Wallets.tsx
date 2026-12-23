@@ -1,10 +1,12 @@
-import { useRef, useState } from 'preact/hooks';
+import { useEffect, useRef, useState } from 'preact/hooks';
 import { formatBaht, parseBaht } from '../core/money';
 import { bkkDate } from '../core/time';
 import type { Wallet, WalletRole, WalletType } from '../core/types';
 import { makeAdjustment, removalBlock, spendableTotal, walletBalance, walletInUse } from '../core/wallets';
 import { newId, save, saveSetting, saveTx, state } from '../data/store';
 import { strings, t } from './strings';
+import { portfolio, refreshPrices, stockEvents } from '../data/stocks';
+import { baht } from './stockFmt';
 
 type Panel = { kind: 'reconcile' | 'topup' | 'edit' | 'remove'; id: string } | { kind: 'add' } | null;
 const bahtText = (s: number) => String(s / 100).replace(/\.(\d)$/, '.$10');
@@ -24,11 +26,15 @@ export function Wallets() {
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState('');
   const [error, setError] = useState('');
+  const hasStocks = stockEvents.value.some((e) => !e.deleted);
+  useEffect(() => { if (hasStocks) void refreshPrices(); }, [hasStocks]);
 
   if (!s) return <main class="page"><p class="muted">{t('loading')}</p></main>;
   const wallets = s.wallets.filter((w) => !w.archived);
   const normals = wallets.filter((w) => w.role === 'normal');
   const spendable = spendableTotal(s);
+  // กระเป๋าลงทุนใบเดียวกับที่ฝาก/ถอนหุ้นใช้ (ใบแรกที่ยังไม่เก็บ): แสดงมูลค่าพอร์ตหุ้นแทนยอดโอน
+  const invId = (s.wallets.find((w) => w.role === 'investment' && !w.archived) ?? s.wallets.find((w) => w.role === 'investment'))?.id;
   // เก็บไว้ที่มีประวัติเท่านั้น; กระเป๋าที่ "ลบ" (เก็บ + ไม่มีอะไรอ้างถึง) ไม่แสดง
   const archivedList = s.wallets.filter((w) => w.archived && walletInUse(s, w.id));
 
@@ -148,6 +154,7 @@ export function Wallets() {
         {wallets.map((w) => {
           const bal = walletBalance(s, w.id);
           const here = panel && 'id' in panel && panel.id === w.id ? panel.kind : null;
+          const pf = hasStocks && w.id === invId ? portfolio.value.total : null;
           return (
             <div key={w.id} class="wallet-row">
               <div class="row">
@@ -156,11 +163,15 @@ export function Wallets() {
                   <span class="muted small"> · {strings.wlRoles[w.role]}{w.bank ? ` · ${w.bank}` : ''}{w.accountHints ? ` ${w.accountHints}` : ''}</span>
                   {isMain(w) && <> <span class="chip">{t('wlMain')}</span></>}
                 </span>
-                <span class={bal < 0 ? 'amt-over' : ''}>{bal < 0 ? t('walletNegative', formatBaht(bal)) : formatBaht(bal)}</span>
+                {pf
+                  ? <span>{baht(pf.valueThb)}{pf.incomplete && <> <span class="badge badge-warn">{t('pfIncomplete')}</span></>}</span>
+                  : <span class={bal < 0 ? 'amt-over' : ''}>{bal < 0 ? t('walletNegative', formatBaht(bal)) : formatBaht(bal)}</span>}
               </div>
+              {pf && <a class="muted small" href="#/stocks">📈 {t('wlPortfolioValue')}</a>}
+              {pf && bal !== 0 && <p class="muted small">{t('wlPortfolioTransfers', formatBaht(bal))}</p>}
               {here === null && (
                 <div class="qa-chips">
-                  <button type="button" class="btn-quiet" onClick={() => open({ kind: 'reconcile', id: w.id })}>{t('walletReconcile')}</button>
+                  {!pf && <button type="button" class="btn-quiet" onClick={() => open({ kind: 'reconcile', id: w.id })}>{t('walletReconcile')}</button>}
                   {w.role === 'extra' && <button type="button" class="btn-quiet" onClick={() => open({ kind: 'topup', id: w.id })}>{t('walletTopup')}</button>}
                   {(w.role === 'savings' || w.role === 'extra') && !isMain(w) && <button type="button" class="btn-quiet" disabled={busy} onClick={() => makeMain(w)}>{t('wlMakeMain')}</button>}
                   <button type="button" class="btn-quiet" onClick={() => open({ kind: 'edit', id: w.id }, { w, text: bahtText(w.openingBalance) })}>{t('walletEdit')}</button>

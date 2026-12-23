@@ -7,6 +7,14 @@ import { state, discardLocal } from '../data/store';
 import { walletBalance } from '../core/wallets';
 import { weekStatus } from '../core/week';
 import type { AppState } from '../core/types';
+import * as stocks from '../data/stocks';
+import { stockEvents } from '../data/store';
+import type { StockEvent } from '../stocks/types';
+
+vi.mock('../data/stocks', async (orig) => {
+  const a: any = await orig();
+  return { ...a, refreshPrices: vi.fn(async () => {}) };
+});
 
 vi.mock('../data/store', async (orig) => {
   const a: any = await orig();
@@ -39,6 +47,7 @@ beforeEach(async () => {
   vi.useFakeTimers({ toFake: ['Date'] });
   vi.setSystemTime(NOW);
   state.value = baseState();
+  stockEvents.value = [];
   saveTx.mockClear(); (store.save as unknown as ReturnType<typeof vi.fn>).mockClear();
 });
 afterEach(() => { cleanup(); vi.useRealTimers(); });
@@ -310,6 +319,62 @@ describe('Wallets', () => {
       const r = row(container, 'กสิกร');
       expect(r.textContent).toContain('เก็บกระเป๋า');
       expect(r.textContent).not.toContain('ลบกระเป๋า');
+    });
+  });
+
+  describe('investment wallet shows the stock portfolio', () => {
+    const ev = (o: Partial<StockEvent>): StockEvent => ({ id: 'e', date: '2026-12-10', kind: 'buy', createdAt: '2026-12-10T01:00:00Z', ...o });
+    const AT = '2026-12-21T03:05:00Z';
+    beforeEach(() => {
+      vi.stubGlobal('localStorage', { getItem: () => null, setItem: () => {}, removeItem: () => {}, clear: () => {} });
+      state.value = baseState({ wallets: [...baseState().wallets, { id: 'w-inv', name: 'Dime', type: 'bank', role: 'investment', openingBalance: 0 }] });
+      stockEvents.value = [
+        ev({ id: 'f1', kind: 'fx_buy', thb: '3500', usd: '100', rate: '35' }),
+        ev({ id: 'b1', kind: 'buy', market: 'US', symbol: 'NASDAQ:AAPL', shares: '1', price: '50', amount: '50', date: '2026-12-11' }),
+      ];
+      stocks.prices.value = { AAPL: { price: '60', at: AT } };
+      stocks.usdThb.value = { now: '36', at: AT };
+    });
+    afterEach(() => { vi.unstubAllGlobals(); });
+
+    const row = (c: Element) => [...c.querySelectorAll('.wallet-row')].find((r) => r.textContent!.includes('Dime')) as HTMLElement;
+
+    it('Dime row shows the portfolio market value (holdings + USD cash), linking to the portfolio', () => {
+      const { container } = render(<Wallets />);
+      const r = row(container);
+      expect(r.textContent).toContain('฿3,960.00');
+      expect(r.textContent).toContain('มูลค่าพอร์ตหุ้น');
+      expect(r.querySelector('a[href="#/stocks"]')).toBeTruthy();
+      expect(r.textContent).not.toContain('ไม่ครบ');
+      expect(r.textContent).not.toContain('ปรับยอดให้ตรงจริง');
+    });
+
+    it('marks "ไม่ครบ" when a price is missing', () => {
+      stocks.prices.value = {};
+      const { container } = render(<Wallets />);
+      expect(row(container).textContent).toContain('ไม่ครบ');
+    });
+
+    it('shows in-app transfers separately, not added to the portfolio value', () => {
+      state.value = { ...state.value!, txs: [{ id: 't1', date: '2026-12-12', kind: 'transfer', amount: 100000, walletId: 'w2', toWalletId: 'w-inv', createdAt: '2026-12-12T01:00:00Z' }] };
+      const { container } = render(<Wallets />);
+      const r = row(container);
+      expect(r.textContent).toContain('฿3,960.00');
+      expect(r.textContent).toContain('฿1,000');
+      expect(r.textContent).toContain('ไม่รวมในยอดนี้');
+    });
+
+    it('spendable total is unchanged by the portfolio', () => {
+      const { getByText } = render(<Wallets />);
+      expect(getByText('ใช้ได้รวม ฿1,500')).toBeTruthy();
+    });
+
+    it('without stock events the investment wallet shows its plain balance', () => {
+      stockEvents.value = [];
+      const { container } = render(<Wallets />);
+      const r = row(container);
+      expect(r.textContent).toContain('฿0');
+      expect(r.textContent).not.toContain('มูลค่าพอร์ตหุ้น');
     });
   });
 });
