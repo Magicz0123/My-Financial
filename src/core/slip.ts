@@ -84,10 +84,11 @@ function refDate(text: string, times: string[], today: DateStr): DateStr | null 
   return out.length && !out.some((o) => o.n === out[0].n && o.date !== out[0].date) ? out[0].date : null;
 }
 
-const AMOUNT = /(?<![\d.,])(\d{1,3}(?:,\d{3})+|\d{1,7})\.(\d{2})(?!\d)/g;
-const TOTAL = /จ[ำํา]*น[วา]*น|ยอด|รวม|สุทธิ|amount|total|บาท|baht|thb|฿/i;
-const FINAL = /สุทธิ|ทั้งสิ้น|grand/i;
-const NOT_TOTAL = /ธรรมเนียม|fee|ภาษี|vat|ทอน|change|ส่วนลด|discount|รับเงิน|เงินสด|cash/i;
+/** ไม่รับเลขที่ขึ้นต้นด้วย 0 ตามด้วยเลขอื่น: "0.00N" มักถูกอ่านเป็น "09.00" */
+const AMOUNT = /(?<![\d.,])(0|[1-9]\d{0,2}(?:,\d{3})+|[1-9]\d{0,6})\.(\d{2})(?!\d)/g;
+const TOTAL = /จ[ำํา]*น[วา]*น|ยอด|รวม|ส[ุู]ทธิ|amount|total|บาท|baht|thb|฿/i;
+const FINAL = /ส[ุู]ทธิ|ทั้งสิ้น|grand/i;
+const NOT_TOTAL = /ธรรมเนียม|\bfee\b|ภาษี|\bvat\b|ทอน|\bchange\b|ส่วนลด|\bdiscount\b|รับเงิน|เงินสด|\bcash\b/i;
 /** ยอดที่มีคำกำกับชนะ แล้วจึงดูตัวใหญ่สุด; มีหลายยอดที่น่าเชื่อเท่ากัน = ไม่แน่ใจ */
 function amountOf(lines: SlipLine[]): SlipFacts['amount'] {
   const found: { value: Satang; h: number; score: number; final: boolean }[] = [];
@@ -101,7 +102,25 @@ function amountOf(lines: SlipLine[]): SlipFacts['amount'] {
   found.sort((a, b) => b.score - a.score || Number(b.final) - Number(a.final) || b.h - a.h);
   const best = found[0];
   if (!best || best.score < 0) return null;
-  return { value: best.value, sure: !found.some((x) => x.score === best.score && x.value !== best.value) };
+  return { value: best.value, sure: !found.some((x) => x.score === best.score && x.final === best.final && x.value !== best.value) };
+}
+
+export interface ReceiptItem { name: string; amount: Satang }
+/** บรรทัดยอดขึ้นต้นด้วยคำเหล่านี้ (รายการสินค้าขึ้นต้นด้วยจำนวนหรือชื่อ จึงไม่สับสนกับ "ผลไม้รวม") */
+const TOTAL_LINE = /^[^A-Za-zก-๙0-9]*(จ[ำํา]*น[วา]*นเงิน|ยอด|รวม|ส[ุู]ทธิ|ทั้งสิ้น|total|sub\s?total|grand|net|amount)/i;
+/** รายการสินค้าในใบเสร็จ: บรรทัดที่มีชื่อและราคา อยู่ก่อนบรรทัดยอดรวมบรรทัดแรก (หลังจากนั้นเป็นส่วนลดกับการจ่ายเงิน) */
+export function itemsOf(raw: SlipLine[], total: Satang | null): ReceiptItem[] {
+  const out: ReceiptItem[] = [];
+  for (const line of raw) {
+    const text = digits(line.text).trim(), prices = [...text.matchAll(AMOUNT)], last = prices[prices.length - 1];
+    if (!last) continue;
+    const amount = Number(last[1].replace(/,/g, '')) * 100 + Number(last[2]);
+    if (TOTAL_LINE.test(text)) { if (out.length) break; continue; }
+    const name = text.slice(0, prices[0].index).replace(/[^A-Za-zก-๙0-9)%]+$/, '').trim().slice(0, 40);
+    if (NOT_TOTAL.test(text) || !amount || (total !== null && amount > total) || (name.match(/[A-Za-zก-๙]/g) ?? []).length < 2) continue;
+    out.push({ name, amount });
+  }
+  return out;
 }
 
 const sameLetters = (s: string) => s.toLowerCase().replace(/o/g, '0').replace(/[il]/g, '1');
@@ -128,12 +147,17 @@ function payeeOf(lines: SlipLine[]): string | null {
   return null;
 }
 
+const TIME = /(?<!\d)([01]\d|2[0-3]|\d):([0-5]\d)(?::[0-5]\d)?(?!\d)/;
+const clock = (x: RegExpExecArray | RegExpMatchArray): string => `${x[1].padStart(2, '0')}:${x[2]}`;
+
 export function parseSlip(raw: SlipLine[], today: DateStr): SlipFacts {
   const lines = raw.map((l) => ({ ...l, text: digits(l.text).trim() })).filter((l) => l.text), all = lines.map((l) => l.text).join('\n');
-  const times = [...all.matchAll(/(?<!\d)([01]\d|2[0-3]|\d):([0-5]\d)(?::[0-5]\d)?(?!\d)/g)].map((x) => `${x[1].padStart(2, '0')}:${x[2]}`);
+  const times = [...all.matchAll(new RegExp(TIME.source, 'g'))].map(clock);
   const byRef = refDate(all, times, today), read = printedDate(all, today);
+  // เวลาที่อยู่บรรทัดเดียวกับวันที่ก่อน: ภาพหน้าจอมีนาฬิกาของเครื่องอยู่บนสุด
+  const beside = lines.filter((l) => printedDate(l.text, today) || /\d{1,2}\D{1,14}(25[67]\d|20[23]\d|[67]\d)(?!\d)/.test(l.text)).map((l) => TIME.exec(l.text)).find(Boolean);
   return {
-    amount: amountOf(lines), time: times[0] ?? null, ref: refOf(lines), payee: payeeOf(lines),
+    amount: amountOf(lines), time: beside ? clock(beside) : times[0] ?? null, ref: refOf(lines), payee: payeeOf(lines),
     date: byRef ? { date: byRef, sure: !read || read.date === byRef || !read.sure } : read,
   };
 }
@@ -144,12 +168,19 @@ export function parseSlip(raw: SlipLine[], today: DateStr): SlipFacts {
 export const SLIP_TX = 'sl-';
 const OUT_KINDS: Tx['kind'][] = ['expense', 'friend_paid', 'savings_spend', 'extra_spend', 'bill', 'transfer'];
 
-/** byRef = เลขอ้างอิงตรงกัน (ซ้ำแน่), ไม่ใช่ = ยอดกับวันตรงกัน (อาจซ้ำ) */
-export function duplicateOf(s: AppState, x: { amount: Satang | null; date: DateStr | null; ref: string | null }): { tx: Tx; byRef: boolean } | null {
-  const live = s.txs.filter((tx) => !tx.deleted);
+/** own = รายการที่กำลังบันทึกจากใบนี้เอง; byRef = เลขอ้างอิงตรงกัน (ซ้ำแน่), ไม่ใช่ = ยอดกับวันตรงกัน (อาจซ้ำ) */
+export function duplicateOf(s: AppState, x: { amount: Satang | null; date: DateStr | null; ref: string | null }, own: string[] = []): { tx: Tx; byRef: boolean } | null {
+  const live = s.txs.filter((tx) => !tx.deleted && !own.includes(tx.id));
   const same = x.ref ? live.find((tx) => tx.id.startsWith(`${SLIP_TX}${x.ref}-`)) : undefined;
   if (same) return { tx: same, byRef: true };
-  const maybe = live.find((tx) => OUT_KINDS.includes(tx.kind) && tx.amount === x.amount && tx.date === x.date && !(x.ref && tx.id.startsWith(SLIP_TX)));
+  // สองใบชนิดเดียวกันที่มีเลขของตัวเองคนละเลขไม่ใช่ใบซ้ำ แต่สลิปกับใบเสร็จของการซื้อครั้งเดียวกันมีเลขคนละแบบ
+  const sort = (ref: string) => (ref.startsWith('bill') ? 'bill' : 'slip'), mine = x.ref && sort(x.ref);
+  const maybe = live.find((tx) => {
+    if (!OUT_KINDS.includes(tx.kind) || tx.date !== x.date) return false;
+    if (mine && tx.id.startsWith(SLIP_TX) && sort(tx.id.slice(SLIP_TX.length)) === mine) return false;
+    const whole = /^sl-bill\d+x(\d+)-/.exec(tx.id); // ใบเสร็จที่แยกหมวด: เทียบยอดทั้งใบ
+    return x.amount !== null && (tx.amount === x.amount || (!!whole && Number(whole[1]) === x.amount));
+  });
   return maybe ? { tx: maybe, byRef: false } : null;
 }
 
@@ -159,6 +190,10 @@ export function sameAmountCategory(s: AppState, amount: Satang, today: DateStr):
   const ids = new Set(s.txs.filter((x) => !x.deleted && x.kind === 'expense' && x.categoryId && x.amount === amount && x.date >= from).map((x) => x.categoryId!));
   return ids.size === 1 ? [...ids][0] : null;
 }
+
+/** ใบเสร็จไม่มีเลขอ้างอิง: ใช้วัน เวลา และยอดที่อ่านได้แทน (ครบทั้งสามเท่านั้น) */
+export const receiptKey = (x: Pick<SlipFacts, 'amount' | 'date' | 'time'>): string | null =>
+  (x.amount && x.date && x.time ? `bill${x.date.date.replace(/-/g, '')}${x.time.replace(':', '')}x${x.amount.value}` : null);
 
 export const payeeKey = (name: string): string => sameLetters(name).replace(/[^a-z0-9ก-๙]/g, '');
 export const samePayee = (a: string, b: string): boolean => Math.min(a.length, b.length) >= 4 && distance(a, b) <= Math.floor(Math.max(a.length, b.length) / 5);

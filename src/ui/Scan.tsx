@@ -1,10 +1,12 @@
 import { signal } from '@preact/signals';
+import type { ComponentChildren } from 'preact';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { budgetWeek } from '../core/catBudget';
 import { formatBaht, parseBaht } from '../core/money';
-import { duplicateOf, guessWallet, sameAmountCategory, SLIP_TX } from '../core/slip';
+import { equalSplit, friendsByUsage } from '../core/friends';
+import { duplicateOf, guessWallet, itemsOf, receiptKey, sameAmountCategory, SLIP_TX } from '../core/slip';
 import { bkkDate } from '../core/time';
-import type { AppState, Category, Tx } from '../core/types';
+import type { AppState, Category, Satang, Tx, WalletRole } from '../core/types';
 import { usualWalletId } from '../core/wallets';
 import type { Reader, SlipRead } from '../data/ocr';
 import { categoryOfPayee, rememberPayee } from '../data/payees';
@@ -14,11 +16,11 @@ import { BudgetHint } from './Budget';
 import { flash } from './flash';
 import { txTitle } from './Home';
 import { Icon } from './Icon';
-import { categoryLabel, expenseCatsByUse } from './QuickAdd';
+import { categoryLabel, expenseCatsByUse, initialOf } from './QuickAdd';
 import { navigate } from './router';
 import { thaiShort } from './stockFmt';
 import { t } from './strings';
-import { SubHead } from './SubPage';
+import { Kv, SubHead } from './SubPage';
 
 /** รูปที่เพิ่งเลือก รอให้หน้านี้อ่าน */
 const waiting = signal<File[]>([]);
@@ -44,7 +46,11 @@ export function ScanButton() {
   );
 }
 
-interface Shot { url: string; read: SlipRead | null; skipped?: boolean; saved?: { txId: string; name: string; amount: number; date: string; note: string; spent: boolean } }
+const MB = (n: number) => (n / 1e6).toFixed(1);
+/** ใช้เงินออม/รายได้พิเศษเป็นคนละชนิดกับรายจ่ายปกติ (ไม่กินงบรายสัปดาห์) */
+const SPEND_KIND: Partial<Record<WalletRole, Tx['kind']>> = { normal: 'expense', savings: 'savings_spend', extra: 'extra_spend' };
+
+interface Shot { url: string; read: SlipRead | null; skipped?: boolean; saved?: { txId: string; name: string; amount: Satang; date: string; note: string; spent: Satang } }
 type Phase = 'pick' | 'reading' | 'error' | 'check' | 'done';
 
 export function Scan() {
@@ -53,6 +59,7 @@ export function Scan() {
   const [shots, setShots] = useState<Shot[]>([]);
   const [at, setAt] = useState(0);
   const [walletPick, setWalletPick] = useState<string | null>(null);
+  const [loaded, setLoaded] = useState<[number, number] | null>(null);
   const files = useRef<File[]>([]), urls = useRef<string[]>([]), run = useRef(0), stop = useRef<() => void>(() => {});
 
   const letGo = () => { run.current++; stop.current(); stop.current = () => {}; urls.current.forEach((u) => URL.revokeObjectURL(u)); urls.current = []; };
@@ -65,12 +72,15 @@ export function Scan() {
     const me = run.current, gone = () => me !== run.current;
     urls.current = files.current.map((f) => URL.createObjectURL(f));
     const list: Shot[] = urls.current.map((url) => ({ url, read: null }));
-    setShots(list); setAt(0); setPhase('reading');
+    setShots(list); setAt(0); setLoaded(null); setPhase('reading');
+    const cancel = new AbortController();
+    stop.current = () => cancel.abort();
     let reader: Reader;
-    try { reader = await (await import('../data/ocr')).openReader(); } catch { if (!gone()) setPhase('error'); return; }
+    try { reader = await (await import('../data/ocr')).openReader({ signal: cancel.signal, onProgress: (n, total) => { if (!gone()) setLoaded([n, total]); } }); } catch { if (!gone()) setPhase('error'); return; }
     let open = true;
     const close = () => { if (open) { open = false; void reader.close().catch(() => {}); } };
     if (gone()) { close(); return; }
+    setLoaded(null);
     stop.current = close;
     for (let i = 0; i < list.length; i++) {
       setAt(i);
@@ -100,8 +110,8 @@ export function Scan() {
       {phase === 'reading' && (
         <section class="panel reading">
           <img class="shot" src={shots[at].url} alt="" />
-          <p role="status"><strong>{t('snReadingAt', at + 1, shots.length)}</strong></p>
-          <span class="bar" aria-hidden="true"><i style={{ width: `${((at + 1) / shots.length) * 100}%` }} /></span>
+          <p role="status"><strong>{loaded ? t('snLoading', MB(loaded[0]), MB(loaded[1])) : t('snReadingAt', at + 1, shots.length)}</strong></p>
+          <span class="bar" aria-hidden="true"><i style={{ width: `${loaded ? (loaded[0] / loaded[1]) * 100 : ((at + 1) / shots.length) * 100}%` }} /></span>
           <p class="muted small">{t('snFirstTime')}</p>
         </section>
       )}
@@ -132,36 +142,52 @@ function Check({ s, shots, at, walletPick, onWallet, onSettle }: { s: AppState; 
   const [sureAmount, setSureAmount] = useState(!!read?.amount?.sure);
   const [sureDate, setSureDate] = useState(!!read?.date?.sure);
   const [note, setNote] = useState('');
-  const [move, setMove] = useState(false);
+  const [mode, setMode] = useState<'one' | 'parts' | 'move'>('one');
+  const [parts, setParts] = useState<Part[]>([]);
+  const [withFriends, setWithFriends] = useState(false);
+  const [picked, setPicked] = useState<string[]>([]);
   const [notSame, setNotSame] = useState(false);
   const [zoom, setZoom] = useState(false);
   const [all, setAll] = useState(false);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
-  const busyRef = useRef(false);
+  const busyRef = useRef(false), ids = useRef<string[]>([]);
 
-  const wallets = s.wallets.filter((w) => !w.archived), normals = wallets.filter((w) => w.role === 'normal');
-  const [walletId, setWalletId] = useState(() => (read && guessWallet(s, read.lines)) || (walletPick && normals.some((w) => w.id === walletPick) ? walletPick : startWallet(s, !!read?.ref)));
+  const wallets = s.wallets.filter((w) => !w.archived), payers = wallets.filter((w) => SPEND_KIND[w.role]);
+  const [walletId, setWalletId] = useState(() => (read && guessWallet(s, read.lines)) || (walletPick && payers.some((w) => w.id === walletPick) ? walletPick : startWallet(s, !!read?.ref)));
   const amount = parseBaht(amountText), okDate = /^\d{4}-\d{2}-\d{2}$/.test(date) && date <= today, ready = amount !== null && okDate && !!walletId;
-  const dup = notSame ? null : duplicateOf(s, { amount, date: okDate ? date : null, ref: read?.ref ?? null });
+  const kind = SPEND_KIND[wallets.find((w) => w.id === walletId)?.role ?? 'normal'] ?? 'expense', key = read && (read.ref ?? receiptKey(read));
+  const dup = notSame ? null : duplicateOf(s, { amount, date: okDate ? date : null, ref: key }, ids.current);
 
   const cats = expenseCatsByUse(s), known = (id: string | null) => (id && cats.some((c) => c.id === id) ? id : null);
   const byPayee = known(categoryOfPayee(read?.payee ?? null)), guess = byPayee ?? (amount === null ? null : known(sameAmountCategory(s, amount, today)));
   const order = guess ? [cats.find((c) => c.id === guess)!, ...cats.filter((c) => c.id !== guess)] : cats;
-  const week = budgetWeek(s, new Date()), inWeek = okDate && date >= week.weekStart;
+  const week = budgetWeek(s, new Date()), inWeek = okDate && date >= week.weekStart && kind === 'expense';
+  const friends = friendsByUsage(s), splits = kind === 'expense' && withFriends && picked.length && amount !== null ? equalSplit(amount, picked) : null;
+  const mine = (amount ?? 0) - (splits ?? []).reduce((a, x) => a + x.amount, 0);
 
-  async function commit(tx: Pick<Tx, 'kind' | 'categoryId' | 'toWalletId'>, name: string) {
+  type Entry = Pick<Tx, 'kind' | 'amount' | 'categoryId' | 'toWalletId' | 'splits'>;
+  async function commit(entries: Entry[], name: string, spent: Satang) {
     if (busyRef.current || !ready) return;
     busyRef.current = true; setBusy(true); setError('');
-    const id = `${read?.ref ? `${SLIP_TX}${read.ref}-` : ''}${newId()}`, memo = note.trim();
+    const memo = note.trim(), createdAt = new Date().toISOString();
+    // ลองใหม่ใช้ id ชุดเดิม: รายการที่เขียนไปแล้วถูกเขียนทับ ไม่เพิ่มเป็นสองเท่า
+    while (ids.current.length < entries.length) ids.current.push(`${key ? `${SLIP_TX}${key}-` : ''}${newId()}`);
+    const txs: Tx[] = entries.map((e, i) => ({ ...e, id: ids.current[i], createdAt, date, walletId, ...(memo ? { note: memo } : {}) }));
+    let done = 0;
     try {
-      await saveTx({ ...tx, id, createdAt: new Date().toISOString(), date, amount: amount!, walletId, ...(memo ? { note: memo } : {}) });
-    } catch { setError(t('qaErrSave')); setBusy(false); busyRef.current = false; return; }
-    if (tx.categoryId) rememberPayee(read?.payee ?? null, tx.categoryId);
+      for (const tx of txs) { await saveTx(tx); done++; }
+    } catch {
+      // ใบเดียวกันต้องได้ครบหรือไม่ได้เลย
+      for (const tx of txs.slice(0, done)) await saveTx({ ...tx, deleted: true }).catch(() => {});
+      setError(t('qaErrSave')); setBusy(false); busyRef.current = false; return;
+    }
+    if (entries.length === 1 && entries[0].categoryId) rememberPayee(read?.payee ?? null, entries[0].categoryId);
     flash(t('snSaved', name, formatBaht(amount!)));
-    onSettle({ saved: { txId: id, name, amount: amount!, date, note: memo, spent: tx.kind === 'expense' } });
+    onSettle({ saved: { txId: ids.current[0], name, amount: amount!, date, note: memo, spent } });
   }
-  const tapCategory = (c: Category) => commit({ kind: 'expense', categoryId: c.id }, c.name);
+  const nameOf = (id: string) => s.categories.find((c) => c.id === id)?.name ?? '';
+  const tapCategory = (c: Category) => commit([{ kind, amount: amount!, categoryId: c.id, ...(splits ? { splits } : {}) }], c.name, mine);
 
   return (
     <main class="page">
@@ -170,7 +196,7 @@ function Check({ s, shots, at, walletPick, onWallet, onSettle }: { s: AppState; 
       {dup && (
         <section class="si-note" role="status">
           <strong>{t(dup.byRef ? 'snDup' : 'snMaybe')}</strong>
-          <p class="small">{t(dup.byRef ? 'snDupWhy' : 'snMaybeWhy', txTitle(dup.tx, s), formatBaht(dup.tx.amount), thaiShort(dup.tx.date))}</p>
+          <p class="small">{!dup.byRef && dup.tx.amount !== amount ? t('snMaybeSplit', formatBaht(amount ?? 0), thaiShort(dup.tx.date)) : t(dup.byRef ? 'snDupWhy' : 'snMaybeWhy', txTitle(dup.tx, s), formatBaht(dup.tx.amount), thaiShort(dup.tx.date))}</p>
         </section>
       )}
       <section class={`panel shot-card ${zoom ? 'zoom' : ''}`}>
@@ -197,14 +223,13 @@ function Check({ s, shots, at, walletPick, onWallet, onSettle }: { s: AppState; 
         </div>
       ) : (
         <>
-          <div class="pf-tabs" role="group" aria-label={t('qaTabsLabel')}>
-            <button type="button" class="qa-tab" aria-pressed={!move} onClick={() => setMove(false)}>{t('snSpend')}</button>
-            <button type="button" class="qa-tab" aria-pressed={move} onClick={() => setMove(true)}>{t('snMove')}</button>
+          <div class="qa-tabs" role="group" aria-label={t('qaTabsLabel')}>
+            {([['one', 'snSpend'], ['parts', 'snParts'], ['move', 'snMove']] as const).map(([m, label]) => <button key={m} type="button" class="qa-tab" aria-pressed={mode === m} onClick={() => setMode(m)}>{t(label)}</button>)}
           </div>
-          {normals.length > 1 && (
+          {payers.length > 1 && (
             <label class="field">{t('snFrom')}
               <select value={walletId} onChange={(e) => { const v = (e.currentTarget as HTMLSelectElement).value; setWalletId(v); onWallet(v); }}>
-                {normals.map((w) => <option key={w.id} value={w.id}>{w.name}</option>)}
+                {payers.map((w) => <option key={w.id} value={w.id}>{w.name}</option>)}
               </select>
             </label>
           )}
@@ -212,13 +237,34 @@ function Check({ s, shots, at, walletPick, onWallet, onSettle }: { s: AppState; 
             <input type="text" maxLength={200} autoComplete="off" placeholder={t('ntEg')} value={note} onInput={(e) => setNote((e.currentTarget as HTMLInputElement).value)} />
           </label>
           {!walletId && <p class="muted small">{t('qaNoWallet')}</p>}
-          {move ? (
+          {mode === 'one' && kind === 'expense' && (
+            <section class="panel qa-friends">
+              <button type="button" class="btn-quiet" aria-expanded={withFriends} onClick={() => setWithFriends((v) => !v)}>{t(withFriends ? 'snNoFriends' : 'snFriends')}</button>
+              {withFriends && friends.length === 0 && <p class="muted small">{t('snAddFriends')}</p>}
+              {withFriends && (
+                <div class="people">
+                  {friends.map((f) => (
+                    <label key={f.id} class="person">
+                      <input type="checkbox" checked={picked.includes(f.id)} onChange={() => setPicked((p) => (p.includes(f.id) ? p.filter((x) => x !== f.id) : [...p, f.id]))} />
+                      <i aria-hidden="true">{initialOf(f.name)}</i><span>{f.name}</span>
+                    </label>
+                  ))}
+                </div>
+              )}
+              {splits && <div class="qa-share"><Kv k={t('qaMyShare')}><strong>{formatBaht(mine)}</strong></Kv><p class="muted small">{t('snFriendsPay', picked.length)}</p></div>}
+            </section>
+          )}
+          {mode === 'parts' && <Parts s={s} cats={cats} total={amount} items={read ? itemsOf(read.lines, amount) : []} parts={parts} onParts={setParts} ready={ready && !busy}
+            hint={(c, more) => inWeek && <BudgetHint r={week.rows.find((r) => r.id === (c.parentId ?? c.id))} more={more} />}
+            onSave={() => commit(parts.map((p) => ({ kind, amount: p.amount, categoryId: p.categoryId })), parts.map((p) => nameOf(p.categoryId)).join(', '), amount!)} />}
+          {mode === 'move' && (
             <section class="panel">
               <p>{t('snMoveTo')}</p>
-              <div class="qa-cats">{wallets.filter((w) => w.id !== walletId).map((w) => <button key={w.id} type="button" class="btn-quiet" disabled={!ready || busy} onClick={() => commit({ kind: 'transfer', toWalletId: w.id }, t('snMovedTo', w.name))}>{w.name}</button>)}</div>
+              <div class="qa-cats">{wallets.filter((w) => w.id !== walletId).map((w) => <button key={w.id} type="button" class="btn-quiet" disabled={!ready || busy} onClick={() => commit([{ kind: 'transfer', amount: amount!, toWalletId: w.id }], t('snMovedTo', w.name), 0)}>{w.name}</button>)}</div>
               <p class="muted small">{t('snMoveNote')}</p>
             </section>
-          ) : (
+          )}
+          {mode === 'one' && (
             <section aria-labelledby="sn-cats">
               <h2 id="sn-cats" class="section-title">{t('snTapCat')}</h2>
               {guess && <p class="muted small">{t(byPayee ? 'snWhyPayee' : 'snWhyAmount')}</p>}
@@ -226,7 +272,7 @@ function Check({ s, shots, at, walletPick, onWallet, onSettle }: { s: AppState; 
               <div class="qa-cats">
                 {(all ? order : order.slice(0, TOP)).map((c) => (
                   <button key={c.id} type="button" class={`qa-cat ${c.id === guess ? 'likely' : ''}`} data-testid="cat" disabled={!ready || busy} onClick={() => tapCategory(c)}>
-                    <span class="qa-cat-emoji" aria-hidden="true">{c.emoji}</span><span>{categoryLabel(s, c)}{inWeek && <BudgetHint r={week.rows.find((r) => r.id === (c.parentId ?? c.id))} more={amount ?? 0} />}</span>
+                    <span class="qa-cat-emoji" aria-hidden="true">{c.emoji}</span><span>{categoryLabel(s, c)}{inWeek && <BudgetHint r={week.rows.find((r) => r.id === (c.parentId ?? c.id))} more={mine} />}</span>
                   </button>
                 ))}
               </div>
@@ -240,6 +286,63 @@ function Check({ s, shots, at, walletPick, onWallet, onSettle }: { s: AppState; 
   );
 }
 
+interface Part { categoryId: string; amount: Satang; /** ลำดับรายการในใบเสร็จที่รวมไว้ในส่วนนี้ */ items: number[] }
+
+/** ใบเดียวหลายหมวด: ติ๊กรายการหรือใส่ยอด แล้วแตะหมวด ทำซ้ำจนยอดหมด จึงบันทึกพร้อมกัน */
+function Parts({ s, cats, total, items, parts, onParts, ready, hint, onSave }: {
+  s: AppState; cats: Category[]; total: Satang | null; items: { name: string; amount: Satang }[]; parts: Part[]; onParts: (p: Part[]) => void; ready: boolean;
+  hint: (c: Category, more: Satang) => ComponentChildren; onSave: () => void;
+}) {
+  const [text, setText] = useState('');
+  const [ticked, setTicked] = useState<number[]>([]);
+  const left = (total ?? 0) - parts.reduce((a, p) => a + p.amount, 0), used = new Set(parts.flatMap((p) => p.items));
+  const part = text.trim() === '' ? left : parseBaht(text), fits = part !== null && part > 0 && part <= left;
+  const tick = (i: number) => {
+    const next = ticked.includes(i) ? ticked.filter((x) => x !== i) : [...ticked, i];
+    setTicked(next); 
+    // ติ๊กครบทุกรายการที่เหลือ = เอายอดที่เหลือทั้งหมด (ส่วนลดท้ายใบเสร็จหักให้เอง)
+    setText(next.length && next.length < items.length - used.size ? bahtText(next.reduce((a, x) => a + items[x].amount, 0)) : '');
+  };
+  const add = (c: Category) => {
+    if (!fits) return;
+    const same = parts.find((p) => p.categoryId === c.id);
+    onParts(same ? parts.map((p) => (p === same ? { ...p, amount: p.amount + part!, items: [...p.items, ...ticked] } : p)) : [...parts, { categoryId: c.id, amount: part!, items: ticked }]);
+    setText(''); setTicked([]);
+  };
+  const nameOf = (id: string) => s.categories.find((c) => c.id === id)?.name ?? '';
+  if (total === null) return <p class="muted small">{t('snPartsNeedTotal')}</p>;
+  return (
+    <>
+      <section class="panel">
+        <p class={`kv ${left < 0 ? 't-over' : ''}`}><strong>{left < 0 ? t('snPartsOver', formatBaht(-left)) : left === 0 ? t('snPartsFull') : t('snPartsLeft', formatBaht(left))}</strong><span class="muted small">{t('snPartsOf', formatBaht(total))}</span></p>
+        {parts.length > 0 && (
+          <ul class="day-rows">
+            {parts.map((p) => <li key={p.categoryId}><span>{nameOf(p.categoryId)}</span><span class="part-end"><span class="num">{formatBaht(p.amount)}</span><button type="button" class="icon-btn" aria-label={t('snPartsRemove', nameOf(p.categoryId))} onClick={() => onParts(parts.filter((x) => x !== p))}>✕</button></span></li>)}
+          </ul>
+        )}
+        {left > 0 && (
+          <>
+            {items.length > used.size && <p class="muted small">{t('snPartsTick')}</p>}
+            <div class="ticks">
+              {items.map((x, i) => !used.has(i) && <label key={i}><input type="checkbox" checked={ticked.includes(i)} onChange={() => tick(i)} /><span>{x.name}</span><span class="num">{formatBaht(x.amount)}</span></label>)}
+            </div>
+            <label class="field">{t('snPartAmount')}
+              <input type="text" inputMode="decimal" autoComplete="off" placeholder={bahtText(left)} value={text} onInput={(e) => { setText((e.currentTarget as HTMLInputElement).value); setTicked([]); }} />
+            </label>
+            <p class={`small ${fits ? 'muted' : 't-near'}`}>{fits ? t('snPartsHow') : t('snPartsBad', formatBaht(left))}</p>
+          </>
+        )}
+      </section>
+      {left > 0 && (
+        <div class="qa-cats">
+          {cats.map((c) => <button key={c.id} type="button" class="qa-cat" data-testid="cat" disabled={!ready || !fits} onClick={() => add(c)}><span class="qa-cat-emoji" aria-hidden="true">{c.emoji}</span><span>{categoryLabel(s, c)}{hint(c, fits ? part! : 0)}</span></button>)}
+        </div>
+      )}
+      <button type="button" class="btn parts-save" data-testid="parts-save" disabled={!ready || left !== 0 || parts.length === 0} onClick={onSave}>{left === 0 ? t('snPartsSave', parts.length) : t('snPartsNotYet')}</button>
+    </>
+  );
+}
+
 function Done({ shots, onBack }: { shots: Shot[]; onBack: (i: number) => void }) {
   const saved = shots.flatMap((x) => (x.saved ? [x.saved] : []));
   return (
@@ -250,7 +353,7 @@ function Done({ shots, onBack }: { shots: Shot[]; onBack: (i: number) => void })
       </div>
       {saved.length > 0 && <AnimalScene short animal="beaver" mood={{ cls: 'smile', text: t('snSay', saved.length), water: 0.6 }} />}
       <section class="panel">
-        <p class="kv"><strong>{t('snCount', saved.length, shots.length)}</strong><strong>{t('snTotal', formatBaht(saved.reduce((a, x) => a + (x.spent ? x.amount : 0), 0)))}</strong></p>
+        <p class="kv"><strong>{t('snCount', saved.length, shots.length)}</strong><strong>{t('snTotal', formatBaht(saved.reduce((a, x) => a + x.spent, 0)))}</strong></p>
         <ul class="day-rows">
           {shots.map((x, i) => (
             <li key={i}>

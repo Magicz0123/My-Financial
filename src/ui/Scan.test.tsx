@@ -20,13 +20,16 @@ const TEXT: Record<string, string[]> = {
   a: ['22 ธ.ค. 2569 - 08:15', 'รหัสอ้างอิง: 202612221Abcde2fG3HiJkLmN', 'ไปยัง Corner Shop', 'จำนวนเงิน 59.00'],
   b: ['หมายเลขการทำรายการ 50012345678901', '฿ 640.00'],
   c: ['23 ธ.ค. 2569 - 10:00', 'รหัสอ้างอิง: 202612239Abcde2fG3HiJkLmN', 'ไปยัง Corner Shop', 'จำนวนเงิน 80.00'],
-  bill: ['20/12/69', 'รวม 187.00', 'ยอดสุทธิ 180.00'],
+  bill: ['20/12/69', 'รวม 187.00', 'ยอดชำระ 180.00'],
   none: ['...'],
+  off: ['20/12/69 12:40', 'น้ำดื่ม 12.00', 'สบู่ 45.00', 'ยอดรวม 57.00', 'ส่วนลด 7.00', 'ยอดสุทธิ 50.00'],
+  pay: ['20 ธ.ค. 2569 - 12:41', 'รหัสอ้างอิง: 202612201Abcde2fG3HiJkLmN', 'จำนวนเงิน 100.00'],
+  shop: ['20/12/69 12:40', 'น้ำดื่ม 14.00', 'ข้าวกล่อง 45.00', 'สบู่ก้อน 41.00', 'รวม 100.00', 'เงินสด 100.00'],
 };
 const file = (n: string) => new File(['x'], `${n}.jpg`, { type: 'image/jpeg' });
 const st = (txs: Tx[] = [], budgets?: Record<string, number>): AppState => ({
   settings: { startDate: '2026-12-01', weeklyCeiling: 400000, expectedSalary: 3000000, savingsWalletId: 'w-s', extraWalletId: 'w-e', categoryBudgets: budgets },
-  overrides: {}, txs, friends: [], bills: [], pending: [],
+  overrides: {}, txs, friends: [{ id: 'f1', name: 'แนน', remindAfterDays: 3, remindEveryDays: 3 }], bills: [], pending: [],
   wallets: [{ id: 'w1', name: 'กสิกร', type: 'bank', role: 'normal', openingBalance: 0 }, { id: 'w2', name: 'เงินสด', type: 'cash', role: 'normal', openingBalance: 0 }, { id: 'w-s', name: 'ออม', type: 'bank', role: 'savings', openingBalance: 0 }],
   categories: [{ id: 'food', name: 'อาหาร', emoji: '🍜', color: '#000', kind: 'expense' }, { id: 'ride', name: 'เดินทาง', emoji: '🚌', color: '#000', kind: 'expense' }],
 });
@@ -184,7 +187,122 @@ describe('Reading from pictures', () => {
   });
 });
 
+describe('One receipt, several categories', () => {
+  const save = (c: View) => c.getByTestId('parts-save') as HTMLButtonElement;
+  it('tick the lines that belong together, tap a category, and the rest goes to the next one', async () => {
+    const c = await scan('shop');
+    fireEvent.click(c.getByText('แยกหมวด'));
+    expect(save(c).disabled).toBe(true);
+    fireEvent.click(c.getByLabelText(/น้ำดื่ม/)); fireEvent.click(c.getByLabelText(/ข้าวกล่อง/));
+    expect((c.getByLabelText('ยอดของส่วนนี้ (บาท)') as HTMLInputElement).value).toBe('59');
+    tapCat(c, 'อาหาร');
+    expect(saveTx).not.toHaveBeenCalled();
+    expect(text(c)).toContain('เหลืออีก ฿41');
+    expect(c.queryByLabelText(/ข้าวกล่อง/)).toBeNull();
+    tapCat(c, 'เดินทาง'); // ไม่ได้ติ๊กอะไร = ส่วนที่เหลือทั้งหมด
+    expect(save(c).textContent).toBe('บันทึก 2 หมวด');
+    fireEvent.click(save(c));
+    await waitFor(() => expect(title(c)).toBe('จดเสร็จแล้ว'));
+    expect(saveTx.mock.calls.map(([x]) => [x.kind, x.categoryId, x.amount, x.date, x.walletId])).toEqual([['expense', 'food', 5900, '2026-12-20', 'w1'], ['expense', 'ride', 4100, '2026-12-20', 'w1']]);
+    expect(new Set(saveTx.mock.calls.map(([x]) => x.id)).size).toBe(2);
+    expect(text(c)).toContain('อาหาร, เดินทาง');
+    expect(text(c)).toContain('รายจ่าย ฿100');
+  });
+  it('ticking everything that is left takes the rest of the total, so a discount needs no sums', async () => {
+    const c = await scan('off');
+    fireEvent.click(c.getByText('แยกหมวด'));
+    fireEvent.click(c.getByLabelText(/น้ำดื่ม/)); tapCat(c, 'อาหาร');
+    fireEvent.click(c.getByLabelText(/สบู่/)); tapCat(c, 'เดินทาง');
+    fireEvent.click(save(c));
+    await waitFor(() => expect(saveTx.mock.calls.map(([x]) => x.amount)).toEqual([1200, 3800]));
+  });
+  it('a typed part, the same category twice, and taking a part out again', async () => {
+    const c = await scan('shop');
+    fireEvent.click(c.getByText('แยกหมวด'));
+    const part = () => c.getByLabelText('ยอดของส่วนนี้ (บาท)');
+    type(part(), '120');
+    expect(cats(c).every((b) => b.disabled)).toBe(true); // เกินยอดรวม
+    type(part(), '10'); tapCat(c, 'อาหาร');
+    type(part(), '20'); tapCat(c, 'อาหาร');
+    expect(text(c)).toContain('เหลืออีก ฿70');
+    fireEvent.click(c.getByLabelText('เอา อาหาร ออก'));
+    expect(text(c)).toContain('เหลืออีก ฿100');
+  });
+  it('the same receipt again is recognised although no part has its total', async () => {
+    const c = await scan('shop', 'shop');
+    fireEvent.click(c.getByText('แยกหมวด'));
+    type(c.getByLabelText('ยอดของส่วนนี้ (บาท)'), '10'); tapCat(c, 'อาหาร'); tapCat(c, 'เดินทาง');
+    fireEvent.click(save(c));
+    await waitFor(() => expect(title(c)).toBe('ใบที่ 2 จาก 2'));
+    expect(text(c)).toContain('ใบนี้เคยจดแล้ว');
+  });
+  it('the bank slip of a receipt that was split names the total of the receipt', async () => {
+    const c = await scan('shop', 'pay');
+    fireEvent.click(c.getByText('แยกหมวด'));
+    type(c.getByLabelText('ยอดของส่วนนี้ (บาท)'), '10'); tapCat(c, 'อาหาร'); tapCat(c, 'เดินทาง');
+    fireEvent.click(save(c));
+    await waitFor(() => expect(title(c)).toBe('ใบที่ 2 จาก 2'));
+    expect(text(c)).toContain('มีใบเสร็จยอดรวม ฿100 วันที่ 20 ธ.ค. 2569 ที่แยกหมวดไว้แล้ว');
+  });
+  it('when the second part fails nothing stays behind, and trying again does not double it', async () => {
+    const c = await scan('shop');
+    fireEvent.click(c.getByText('แยกหมวด'));
+    type(c.getByLabelText('ยอดของส่วนนี้ (บาท)'), '10'); tapCat(c, 'อาหาร'); tapCat(c, 'เดินทาง');
+    const real = saveTx.getMockImplementation()!;
+    saveTx.mockImplementationOnce(real).mockRejectedValueOnce(new Error('x'));
+    fireEvent.click(save(c));
+    expect(await c.findByText('บันทึกไม่สำเร็จ ลองอีกครั้งได้เลย')).toBeTruthy();
+    expect(state.value!.txs.filter((x) => !x.deleted)).toHaveLength(0);
+    fireEvent.click(save(c));
+    await waitFor(() => expect(title(c)).toBe('จดเสร็จแล้ว'));
+    expect(state.value!.txs.filter((x) => !x.deleted).map((x) => x.amount).sort()).toEqual([1000, 9000]);
+  });
+});
+
+describe('Friends and savings', () => {
+  it('splits the slip equally with friends', async () => {
+    const c = await scan('c');
+    fireEvent.click(c.getByText('หารกับเพื่อน'));
+    fireEvent.click(c.getByRole('checkbox', { name: 'แนน' }));
+    expect(text(c)).toContain('เราจ่ายเอง฿40');
+    tapCat(c, 'อาหาร');
+    await waitFor(() => expect(saveTx.mock.calls[0]?.[0]).toMatchObject({ kind: 'expense', amount: 8000, splits: [{ friendId: 'f1', amount: 4000 }] }));
+    await waitFor(() => expect(text(c)).toContain('รายจ่าย ฿40'));
+  });
+  it('paying from a savings wallet is recorded as such, outside the weekly budget', async () => {
+    state.value = st([], { food: 5000 });
+    const c = await scan('a');
+    fireEvent.change(c.getByLabelText('จ่ายจากกระเป๋า'), { target: { value: 'w-s' } });
+    expect(c.queryByText('หารกับเพื่อน')).toBeNull();
+    expect(text(c)).not.toContain('จะเกิน');
+    tapCat(c, 'อาหาร');
+    await waitFor(() => expect(saveTx.mock.calls[0]?.[0]).toMatchObject({ kind: 'savings_spend', walletId: 'w-s', amount: 5900 }));
+  });
+});
+
 describe('Around it', () => {
+  it('shows how much of the reader has arrived', async () => {
+    let tell!: (n: number) => void, ready!: () => void;
+    openReader.mockImplementationOnce((o: any) => new Promise((ok) => { tell = (n) => o.onProgress(n, 8e6); ready = () => ok({ close, read: async () => ({ ...parseSlip([], '2026-12-24'), lines: [] }) }); }));
+    navigate('#/add');
+    const c = render(<App />);
+    fireEvent.change(c.getByLabelText(/อ่านจากรูป/), { target: { files: [file('a')] } });
+    await waitFor(() => expect(openReader).toHaveBeenCalled());
+    act(() => tell(3.2e6));
+    expect(text(c)).toContain('โหลดตัวอ่าน 3.2 จาก 8.0 MB');
+    await act(async () => { ready(); });
+    await waitFor(() => expect(title(c)).toBe('ใบที่ 1 จาก 1'));
+  });
+  it('leaving while the reader downloads stops the download', async () => {
+    let signal!: AbortSignal;
+    openReader.mockImplementationOnce((o: any) => { signal = o.signal; return new Promise(() => {}); });
+    navigate('#/add');
+    const c = render(<App />);
+    fireEvent.change(c.getByLabelText(/อ่านจากรูป/), { target: { files: [file('a')] } });
+    await waitFor(() => expect(signal).toBeTruthy());
+    act(() => navigate('#/'));
+    expect(signal.aborted).toBe(true);
+  });
   it('says so when the reader cannot start, and can try again', async () => {
     openReader.mockRejectedValueOnce(new Error('offline'));
     navigate('#/add');

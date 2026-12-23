@@ -6,6 +6,7 @@ import thaUrl from '@tesseract.js-data/tha/4.0.0_best_int/tha.traineddata.gz?url
 import type { PSM, Worker } from 'tesseract.js';
 import { parseSlip, type SlipFacts, type SlipLine } from '../core/slip';
 import type { DateStr } from '../core/types';
+import { downloadAll } from './download';
 
 /* อ่านรูปในเครื่องนี้เท่านั้น: ตัวอ่านและชุดภาษามาจากเว็บของแอพเอง รูปไม่ถูกส่งออกไปไหน */
 
@@ -14,6 +15,8 @@ export interface Reader { read(file: File, today: DateStr): Promise<SlipRead>; c
 
 const WIDTH = 1300;
 const START_LIMIT = 120e3;
+/** ขนาดรวมโดยประมาณของตัวอ่าน (ไบต์) ใช้บอกความคืบหน้าเท่านั้น */
+const READER_BYTES = 7.86e6;
 const SIMD = new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0, 1, 5, 1, 96, 0, 1, 123, 3, 2, 1, 0, 10, 10, 1, 8, 0, 65, 0, 253, 15, 253, 98, 11]);
 const absolute = (url: string) => new URL(url, document.baseURI).href;
 /** ไฟล์ชุดภาษาต้องอยู่โฟลเดอร์เดียวกันและชื่อ <ภาษา>.traineddata.gz (vite.config.ts จัดให้ตอน build) */
@@ -23,15 +26,21 @@ function folderOf(...urls: string[]): string {
   return [...folders][0];
 }
 
+export interface OpenOptions { onProgress?: (bytes: number, total: number) => void; signal?: AbortSignal }
+
 /** เปิดตัวอ่าน (ครั้งแรกโหลดราว 8 MB) ใช้เสร็จต้อง close เพื่อคืนหน่วยความจำ */
-export async function openReader(): Promise<Reader> {
-  const { default: Tesseract } = await import('tesseract.js');
+export async function openReader({ onProgress, signal }: OpenOptions = {}): Promise<Reader> {
+  const workerPath = absolute(workerUrl), corePath = absolute(WebAssembly.validate(SIMD) ? simdCoreUrl : coreUrl);
+  // ตัวเลขเวลาจำกัดข้างล่างนับเฉพาะการเปิดใช้ ไม่นับเวลาโหลด: เน็ตช้าต้องไม่ทำให้ล้มทั้งที่ยังโหลดอยู่
+  const [{ default: Tesseract }] = await Promise.all([import('tesseract.js'),
+    downloadAll([workerPath, corePath, absolute(thaUrl), absolute(engUrl)], { signal, onBytes: (n) => onProgress?.(Math.min(n, READER_BYTES), READER_BYTES) })]);
   let timer: ReturnType<typeof setTimeout> | undefined;
   // ส่งชุดภาษาเป็นชื่อเท่านั้น: tesseract.js 7.0.0 รับแบบ { code, data } แล้วเอา data ไปใช้เป็นชื่อภาษา ทำให้ค้าง
   const starting = Tesseract.createWorker(['tha', 'eng'], 1, {
-    langPath: folderOf(thaUrl, engUrl), workerPath: absolute(workerUrl), corePath: absolute(WebAssembly.validate(SIMD) ? simdCoreUrl : coreUrl), workerBlobURL: false, cacheMethod: 'none', errorHandler: () => {},
+    langPath: folderOf(thaUrl, engUrl), workerPath, corePath, workerBlobURL: false, cacheMethod: 'none', errorHandler: () => {},
   });
-  const worker = await Promise.race([starting, new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error('timeout')), START_LIMIT); })]).finally(() => clearTimeout(timer));
+  const worker = await Promise.race([starting, new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error('timeout')), START_LIMIT); })])
+    .catch((e) => { void starting.then((w) => w.terminate(), () => {}); throw e; }).finally(() => clearTimeout(timer));
   return {
     close: async () => { await worker.terminate(); },
     async read(file, today) {

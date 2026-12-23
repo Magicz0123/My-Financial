@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { duplicateOf, guessWallet, parseSlip, payeeKey, sameAmountCategory, samePayee, SLIP_TX, type SlipLine } from './slip';
+import { duplicateOf, guessWallet, itemsOf, parseSlip, receiptKey, payeeKey, sameAmountCategory, samePayee, SLIP_TX, type SlipLine } from './slip';
 import type { AppState, Tx } from './types';
 
 const TODAY = '2026-12-24';
@@ -38,7 +38,8 @@ describe('parseSlip: amount and date', () => {
     expect(read('25.00', '40.00').amount!.sure).toBe(false);
   });
   it('several totals that differ: the amount is unsure', () => {
-    expect(read('รวม 87.00', 'ยอดสุทธิ 80.00').amount!.sure).toBe(false);
+    expect(read('รวม 87.00', 'ยอดชำระ 80.00').amount!.sure).toBe(false);
+    expect(read('ยอดรวม 87.00', 'ส่วนลด 7.00', 'ยอดสุทธิ 80.00').amount).toEqual({ value: 8000, sure: true }); // สุทธิชนะเสมอ
     expect(read('รวม 87.00', 'อาหาร 40.00').amount).toEqual({ value: 8700, sure: true });
   });
 });
@@ -78,6 +79,35 @@ describe('parseSlip: reference and payee', () => {
   });
 });
 
+describe('receipt items', () => {
+  it('lists the priced lines above the total, without totals, payments or lines that have no name', () => {
+    expect(itemsOf(L('ร้านสมมติ', '2 น้ำดื่ม 14.00', 'สบู่ก้อน 45.50 บาท', '12.00', 'รวม 59.50', 'เงินสด 100.00', 'เงินทอน 40.50', 'แต้ม 10.00'), 5950))
+      .toEqual([{ name: '2 น้ำดื่ม', amount: 1400 }, { name: 'สบู่ก้อน', amount: 4550 }]);
+  });
+  it('stops at the subtotal: what follows is a discount, not something bought', () => {
+    expect(itemsOf(L('1 สบู่ 45.00N', '2 บะหมี่ @6.00 12.00', '1 สิทธิ์พิเศษ 0.00N', 'ยอดรวม 57.00', '1 ฟรีสบู่ 7.00', 'ยอดสุทธิ 50.00'), 5000)).toEqual([{ name: '1 สบู่', amount: 4500 }, { name: '2 บะหมี่', amount: 1200 }]);
+  });
+  it('a free gift misread as 09.00 is not something bought, and a misspelt สุทธิ still wins', () => {
+    const lines = L('1 สบู่ 45.00', '1 ของแถม 09.00ม', 'ยอดรวม 54.00', 'ยอดสูทธิ์ 45.00');
+    expect(itemsOf(lines, 4500)).toEqual([{ name: '1 สบู่', amount: 4500 }]);
+    expect(parseSlip(lines, TODAY).amount).toEqual({ value: 4500, sure: true });
+  });
+  it('is not fooled by names that contain words like fee, cash or รวม', () => {
+    expect(itemsOf(L('Iced Coffee 45.00', 'Cashew 20.00', '1 ผลไม้รวม 35.00', 'รวม 100.00'), 10000).map((x) => x.amount)).toEqual([4500, 2000, 3500]);
+  });
+  it('takes the time printed beside the date, not the clock of the phone', () => {
+    expect(read('03:33', '20/12/69 | 12:40', 'ยอดสุทธิ 62.00').time).toBe('12:40');
+  });
+  it('drops prices above the total, and works when the total is not known', () => {
+    expect(itemsOf(L('สบู่ 45.00', 'ข้าว 900.00', 'รวม 45.00'), 4500)).toEqual([{ name: 'สบู่', amount: 4500 }]);
+    expect(itemsOf(L('สบู่ 45.00'), null)).toHaveLength(1);
+  });
+  it('a paper receipt gets its own key from date, time and total, only when all were read', () => {
+    expect(receiptKey(read('20/12/69 12:40', 'รวม 87.00'))).toBe('bill202612201240x8700');
+    expect(receiptKey(read('20/12/69', 'รวม 87.00'))).toBeNull();
+  });
+});
+
 describe('against what is already recorded', () => {
   const tx = (o: Partial<Tx>): Tx => ({ id: 'x', date: '2026-12-22', kind: 'expense', amount: 3500, categoryId: 'food', createdAt: '', ...o });
   const st = (txs: Tx[]): AppState => ({
@@ -94,6 +124,17 @@ describe('against what is already recorded', () => {
     expect(duplicateOf(st([typed]), { amount: 3500, date: '2026-12-22', ref: 'ref1' })).toEqual({ tx: typed, byRef: false });
     expect(duplicateOf(st([tx({ id: `${SLIP_TX}ref2-aa` })]), { amount: 3500, date: '2026-12-22', ref: 'ref1' })).toBeNull();
     expect(duplicateOf(st([tx({ kind: 'income' })]), { amount: 3500, date: '2026-12-22', ref: null })).toBeNull();
+  });
+  it('a slip and the shop receipt of the same purchase are a maybe, also when the receipt was split', () => {
+    const slip = tx({ id: `${SLIP_TX}ref1-aa` }), receipt = 'bill202612221240x3500';
+    expect(duplicateOf(st([slip]), { amount: 3500, date: '2026-12-22', ref: receipt })).toEqual({ tx: slip, byRef: false });
+    const part = tx({ id: `${SLIP_TX}${receipt}-bb`, amount: 1000 });
+    expect(duplicateOf(st([part]), { amount: 3500, date: '2026-12-22', ref: 'ref1' })).toEqual({ tx: part, byRef: false });
+    expect(duplicateOf(st([part]), { amount: 3500, date: '2026-12-22', ref: 'bill202612221555x3500' })).toBeNull();
+  });
+  it('does not mistake the record being saved right now for a duplicate', () => {
+    const a = tx({ id: `${SLIP_TX}ref1-aa` });
+    expect(duplicateOf(st([a]), { amount: 3500, date: '2026-12-22', ref: 'ref1' }, [a.id])).toBeNull();
   });
   it('guesses the category of the same amount in the last two months, only when it was always the same', () => {
     expect(sameAmountCategory(st([tx({ date: '2026-11-20' })]), 3500, TODAY)).toBe('food');

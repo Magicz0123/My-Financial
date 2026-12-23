@@ -30,7 +30,7 @@ const MODES: [Mode, IconName, 'qaSplit' | 'qaFriendPaid' | 'qaSavingsSpend' | 'q
   ['split', 'users', 'qaSplit'], ['friend_paid', 'card', 'qaFriendPaid'], ['savings', 'wallet', 'qaSavingsSpend'], ['extra', 'star', 'qaExtraSpend'],
 ];
 /** ตัวอักษรในวงกลม: พยัญชนะตัวแรก ข้ามสระหน้า (เ แ โ ใ ไ) */
-const initialOf = (name: string) => [...name.replace(/^[เแโใไ]+/, '')][0] ?? '?';
+export const initialOf = (name: string) => [...name.replace(/^[เแโใไ]+/, '')][0] ?? '?';
 
 /** หมวดที่แตะได้ตอนจดรายจ่าย (หมวดที่มีหมวดย่อยให้เลือกที่หมวดย่อย) ใช้บ่อยขึ้นก่อน */
 export function expenseCatsByUse(s: AppState): Category[] {
