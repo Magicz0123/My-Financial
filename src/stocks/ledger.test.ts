@@ -134,6 +134,41 @@ describe('computeLedger', () => {
     expect(l.usdLots).toEqual([{ sourceId: 'S', date: '2026-12-01', usdLeft: q('240'), thbCostLeft: q('7680'), estimated: false }]);
   });
 
+  it('selling up to 0.000001 share more than held (broker rounding) sells all: normal gain, no oversell', () => {
+    const l = computeLedger([
+      fxBuy('100', '3200', '32'),
+      ev({ kind: 'buy', ...AAPL, shares: '0.0049978', price: '100' }),
+      ev({ kind: 'buy', ...AAPL, shares: '0.0050307', price: '100' }),
+      ev({ id: 'S', kind: 'sell', ...AAPL, shares: '0.0100286', price: '120', rate: '32', rateSource: 'slip' }),
+    ], noRate);
+    expect(l.warnings).toEqual([]);
+    expect(l.holdings).toEqual([]);
+    const r = l.realized[0];
+    expect(r.costNative).toEqual(q('1.00285'));
+    expect(r.gainNative).not.toBeNull();
+    expect(r.gainThb).not.toBeNull();
+    expect(r.fifo.gainThb).not.toBeNull();
+    expect(r.fifo.lots.map(u => u.all)).toEqual([true, true]);
+  });
+
+  it('selling more than 0.000001 share over the holding is still an oversell', () => {
+    const l = computeLedger([
+      fxBuy('100', '3200', '32'),
+      ev({ kind: 'buy', ...AAPL, shares: '0.01', price: '100' }),
+      ev({ id: 'S', kind: 'sell', ...AAPL, shares: '0.0100011', price: '120', rate: '32', rateSource: 'slip' }),
+    ], noRate);
+    expect(l.warnings).toEqual([{ eventId: 'S', code: 'oversell' }]);
+    expect(l.realized[0].gainThb).toBeNull();
+  });
+
+  it('dust tolerance never applies when nothing is held', () => {
+    const l = computeLedger([
+      fxBuy('100', '3200', '32'),
+      ev({ id: 'S', kind: 'sell', ...AAPL, shares: '0.0000005', price: '120', rate: '32', rateSource: 'slip' }),
+    ], noRate);
+    expect(l.warnings).toEqual([{ eventId: 'S', code: 'oversell' }]);
+  });
+
   it('order-independent', () => {
     const evs = [
       fxBuy('100', '3200', '32', { date: '2026-12-01' }),

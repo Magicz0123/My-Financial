@@ -70,6 +70,8 @@ export interface Ledger {
 
 const ZERO = q(0);
 const CENT = q('0.01');
+/** Brokers print each fill's shares to 7 dp, so closing a position can sell a hair more than the slips add up to. Up to this much over a non-zero holding counts as selling all of it. */
+const SHARE_DUST = q('0.000001');
 const SCALE = 10n ** 18n;
 const SCALE_Q = q(SCALE);
 const DEFAULT_WHT: Record<Market, Q> = { US: q('0.15'), TH: q('0.10') };
@@ -357,7 +359,8 @@ export function computeLedger(events: StockEvent[], dailyRate: (date: DateStr) =
         }
         if (feeThb && !isZero(feeThb)) feesThb.push({ date: e.date, thb: feeThb });
 
-        const over = cmp(shares, h.shares) > 0;
+        const excess = sub(shares, h.shares);
+        const over = cmp(excess, ZERO) > 0 && (isZero(h.shares) || cmp(excess, SHARE_DUST) > 0);
         if (over) warn(e.id, 'oversell');
         const sold = minQ(shares, h.shares);
         const fifo = takeFifo(h, sold);
