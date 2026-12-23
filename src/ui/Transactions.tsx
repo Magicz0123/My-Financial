@@ -8,6 +8,7 @@ import { AnimalScene } from './AnimalScene';
 import { Icon } from './Icon';
 import { navigate } from './router';
 import { beaverMood } from './sceneMood';
+import { MenuRow } from './SubPage';
 import { theme } from './theme';
 import { strings, t } from './strings';
 
@@ -100,6 +101,7 @@ export function Transactions() {
         <a class="btn-quiet" href="#/" aria-label={t('txClose')}>✕</a>
       </div>
       <AnimalScene animal="beaver" mood={beaverMood(s, new Date())} />
+      <ul class="list bg-link"><MenuRow href="#/budget" icon="wallet" title={t('bgTitle')} value={t('bgOpen')} /></ul>
       {orphans.length > 0 && (
         <section class="qa-panel" role="alert">
           <p class="error">{t('txPendingErr')}</p>

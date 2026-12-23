@@ -2,8 +2,11 @@ import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { equalSplit, friendsByUsage } from '../core/friends';
 import { formatBaht, parseBaht } from '../core/money';
 import { bkkDate, cmpText } from '../core/time';
+import { budgetWeek } from '../core/catBudget';
 import type { Category, Satang, Split, Tx } from '../core/types';
 import { newId, save, saveTx, state } from '../data/store';
+import { flash } from './flash';
+import { leftText } from './Budget';
 import { Icon, type IconName } from './Icon';
 import { navigate, route } from './router';
 import { strings, t } from './strings';
@@ -47,7 +50,6 @@ export function QuickAdd() {
   const [fundPick, setFundPick] = useState<string | null>(orig?.kind === 'savings_spend' || orig?.kind === 'extra_spend' ? orig.walletId ?? null : null);
   const [paidBy, setPaidBy] = useState<string | null>(orig?.friendId ?? null);
   const [noteText, setNoteText] = useState(() => orig?.note ?? '');
-  const [noteOpen, setNoteOpen] = useState(() => !!orig?.note);
   const [newName, setNewName] = useState('');
   const [addOpen, setAddOpen] = useState(false);
   const [showAll, setShowAll] = useState(false);
@@ -116,6 +118,19 @@ export function QuickAdd() {
   else if (tab === 'expense' && mode === 'split' && !splits) blocker = picked.length ? t('qaBadSplit') : t('qaPickFriendsSplit');
   else if (tab !== 'transfer' && mode !== 'friend_paid' && !walletOf()) blocker = t('qaNoWallet');
 
+  // งบแยกหมวด: บอกก่อนแตะว่าเหลือหรือจะเกินเท่าไร เฉพาะรายการที่กินงบของสัปดาห์นี้
+  const today = bkkDate(new Date());
+  const week = budgetWeek(s, new Date(), orig?.id);
+  const counts = tab === 'expense' && mode !== 'savings' && mode !== 'extra' && date >= week.weekStart && date <= today;
+  const mine = amount === null ? 0 : mode === 'split' ? amount - (splits ?? []).reduce((a, x) => a + x.amount, 0) : amount;
+  const budgetFor = (c: Category) => (counts ? week.rows.find((r) => r.id === (c.parentId ?? c.id)) : undefined);
+  const hintOf = (c: Category) => {
+    const r = budgetFor(c);
+    if (!r) return null;
+    const over = r.used + mine - r.cap;
+    return over > 0 ? <small class="t-over">{t('bgWillOver', formatBaht(over))}</small> : <small class="muted">{t('bgLeft', formatBaht(Math.max(0, r.cap - r.used)))}</small>;
+  };
+
   async function commit(tx: Omit<Tx, 'id' | 'createdAt'>) {
     if (busyRef.current) return;
     busyRef.current = true;
@@ -126,7 +141,10 @@ export function QuickAdd() {
         ...tx, id: orig?.id ?? newId(), createdAt: orig?.createdAt ?? new Date().toISOString(),
         ...(orig?.merchant ? { merchant: orig.merchant } : {}), ...(noteText.trim() ? { note: noteText.trim() } : {}),
       });
+      const c = s!.categories.find((x) => x.id === tx.categoryId), r = c && budgetFor(c);
+      if (c && r) flash(t('bgSaved', s!.categories.find((x) => x.id === r.id)?.name ?? c.name, leftText(r.used + mine, r.cap)));
       navigate(back);
+      if (!orig) document.documentElement.scrollTop = 0; // หน้าแรก/เป้าหมายเริ่มจากบนสุด ไม่ค้างตำแหน่งของฟอร์ม
     } catch {
       setError(t('qaErrSave')); setBusy(false);
     } finally {
@@ -269,13 +287,9 @@ export function QuickAdd() {
         </fieldset>
       )}
 
-      {noteOpen ? (
-        <label class="field">{t('ntLabel')}
-          <input type="text" maxLength={200} autoComplete="off" value={noteText} onInput={(e) => setNoteText((e.currentTarget as HTMLInputElement).value)} />
-        </label>
-      ) : (
-        <button type="button" class="btn-quiet" onClick={() => setNoteOpen(true)}>{t('ntAdd')}</button>
-      )}
+      <label class="field qa-note">{t('ntLabel')}
+        <input type="text" maxLength={200} autoComplete="off" placeholder={t('ntEg')} value={noteText} onInput={(e) => setNoteText((e.currentTarget as HTMLInputElement).value)} />
+      </label>
 
       {tab === 'transfer' ? (
         <section class="qa-panel">
@@ -305,7 +319,7 @@ export function QuickAdd() {
               <div class="qa-cats">
                 {shown.map((c) => (
                   <button key={c.id} type="button" class="qa-cat" data-testid="cat" disabled={!!blocker || busy} onClick={() => tapCategory(c.id)}>
-                    <span class="qa-cat-emoji" aria-hidden="true">{c.emoji}</span><span>{label(c)}</span>
+                    <span class="qa-cat-emoji" aria-hidden="true">{c.emoji}</span><span>{label(c)}{hintOf(c)}</span>
                   </button>
                 ))}
               </div>

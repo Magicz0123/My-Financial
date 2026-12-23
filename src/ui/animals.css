@@ -30,8 +30,8 @@
   .pill-orange { color: var(--warn); }
   .pill-red { color: var(--over); }
 
-  .week-card { padding: 14px 16px; background: var(--surface); border-radius: var(--r-card); text-align: left; }
-  .week-card p { margin: 0 0 8px; }
+  .week-card { display: block; color: var(--ink); text-decoration: none; padding: 14px 16px; background: var(--surface); border-radius: var(--r-card); text-align: left; }
+  .week-card p { display: flex; justify-content: space-between; align-items: center; margin: 0 0 8px; }
   .meter { height: 12px; border-radius: 6px; background: var(--track); overflow: hidden; }
   .meter i { display: block; height: 100%; border-radius: 6px; background: var(--strip-3); transform: scaleX(var(--left)); transform-origin: 0 0; }
   .meter-red i { background: var(--over); }

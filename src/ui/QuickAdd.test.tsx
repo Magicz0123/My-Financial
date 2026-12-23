@@ -241,18 +241,57 @@ describe('QuickAdd', () => {
     expect(lastTx()).toMatchObject({ kind: 'transfer', amount: 100000, fee: 1000, walletId: 'w2', toWalletId: 'w-s' });
   });
 
+  describe('category budgets', () => {
+    const withCaps = (caps: unknown) => { const b = baseState(); state.value = { ...b, settings: { ...b.settings, categoryBudgets: caps as never }, txs: [{ ...b.txs[0], amount: 10000 }] }; };
+    const hint = (c: { getAllByTestId: (x: string) => HTMLElement[] }) => c.getAllByTestId('cat').find((x) => x.textContent!.includes('มื้อหลัก'))!.querySelector('small')?.textContent;
+    it('tells what is left, and by how much this amount would go over', () => {
+      withCaps({ 'c-food': 30000 });
+      const c = render(<QuickAdd />);
+      expect(hint(c)).toBe('เหลือ ฿200');
+      type(c.getByLabelText('ยอดเงิน (บาท)'), '250');
+      expect(hint(c)).toBe('จะเกิน ฿50');
+      fireEvent.click(c.getByRole('button', { name: 'หาร' }));
+      fireEvent.click(c.getByRole('checkbox', { name: 'แนน' }));
+      expect(hint(c)).toBe('เหลือ ฿200'); // ส่วนของเรา 125
+    });
+    it('says nothing without budgets, for another week, or when spending savings', () => {
+      withCaps(undefined);
+      const a = render(<QuickAdd />);
+      expect(hint(a)).toBeUndefined();
+      a.unmount();
+      withCaps({ 'c-food': 30000 });
+      const b = render(<QuickAdd />);
+      type(b.getByLabelText('วันที่'), '2026-12-10');
+      expect(hint(b)).toBeUndefined();
+      type(b.getByLabelText('วันที่'), '2026-12-21');
+      fireEvent.click(b.getByRole('button', { name: /ใช้เงินออม/ }));
+      expect(hint(b)).toBeUndefined();
+    });
+    it('does not count the old amount of the record being edited', () => {
+      withCaps({ 'c-food': 30000 });
+      route.value = '#/add?edit=old';
+      expect(hint(render(<QuickAdd />))).toBe('เหลือ ฿300');
+    });
+    it('still saves when over the budget', async () => {
+      withCaps({ 'c-food': 100 });
+      const { getByLabelText, getByText } = render(<QuickAdd />);
+      type(getByLabelText('ยอดเงิน (บาท)'), '250');
+      fireEvent.click(getByText('อาหาร›มื้อหลัก'));
+      await waitFor(() => expect(saveTx).toHaveBeenCalledTimes(1));
+    });
+  });
+
   describe('note', () => {
-    it('is collapsed by default and opens from the add-note button', () => {
-      const { getByText, queryByLabelText, getByLabelText } = render(<QuickAdd />);
-      expect(queryByLabelText('โน้ต (ไม่บังคับ)')).toBeNull();
-      fireEvent.click(getByText('+ เพิ่มโน้ต'));
-      const n = getByLabelText('โน้ต (ไม่บังคับ)') as HTMLInputElement;
-      expect(n.getAttribute('maxlength')).toBe('200');
+    it('is always there and optional, on every kind of record', () => {
+      const { getByText, getByLabelText } = render(<QuickAdd />);
+      for (const tab of ['รายจ่าย', 'รายรับ', 'โอนย้าย']) {
+        fireEvent.click(getByText(tab));
+        expect((getByLabelText('โน้ต (ไม่บังคับ)') as HTMLInputElement).getAttribute('maxlength')).toBe('200');
+      }
     });
     it('saves a trimmed note on an expense category tap', async () => {
       const { getByText, getByLabelText } = render(<QuickAdd />);
       type(getByLabelText('ยอดเงิน (บาท)'), '50');
-      fireEvent.click(getByText('+ เพิ่มโน้ต'));
       type(getByLabelText('โน้ต (ไม่บังคับ)'), '  กาแฟกับพี่  ');
       fireEvent.click(getByText('อาหาร›มื้อหลัก'));
       await waitFor(() => expect(saveTx).toHaveBeenCalledTimes(1));
@@ -261,7 +300,6 @@ describe('QuickAdd', () => {
     it('does not save a note field when empty or blank', async () => {
       const { getByText, getByLabelText } = render(<QuickAdd />);
       type(getByLabelText('ยอดเงิน (บาท)'), '50');
-      fireEvent.click(getByText('+ เพิ่มโน้ต'));
       type(getByLabelText('โน้ต (ไม่บังคับ)'), '   ');
       fireEvent.click(getByText('อาหาร›มื้อหลัก'));
       await waitFor(() => expect(saveTx).toHaveBeenCalledTimes(1));
@@ -271,7 +309,6 @@ describe('QuickAdd', () => {
       const a = render(<QuickAdd />);
       fireEvent.click(a.getByText('รายรับ'));
       type(a.getByLabelText('ยอดเงิน (บาท)'), '900');
-      fireEvent.click(a.getByText('+ เพิ่มโน้ต'));
       type(a.getByLabelText('โน้ต (ไม่บังคับ)'), 'โบนัส');
       fireEvent.click(a.getAllByTestId('cat')[0]);
       await waitFor(() => expect(saveTx).toHaveBeenCalledTimes(1));
@@ -281,7 +318,6 @@ describe('QuickAdd', () => {
       const b = render(<QuickAdd />);
       fireEvent.click(b.getByText('โอนย้าย'));
       type(b.getByLabelText('ยอดเงิน (บาท)'), '1000');
-      fireEvent.click(b.getByText('+ เพิ่มโน้ต'));
       type(b.getByLabelText('โน้ต (ไม่บังคับ)'), 'ย้ายเงินออม');
       fireEvent.click(b.getByRole('button', { name: 'บันทึก' }));
       await waitFor(() => expect(saveTx).toHaveBeenCalledTimes(2));

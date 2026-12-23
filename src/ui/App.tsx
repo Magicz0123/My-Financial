@@ -2,8 +2,10 @@ import { useEffect } from 'preact/hooks';
 import { getConfig } from '../data/api';
 import { dbBlocked, loadLocal, startAutoSync, state, sync } from '../data/store';
 import { Bills } from './Bills';
+import { Budget } from './Budget';
 import { Categories } from './Categories';
 import { CrashGuard } from './CrashGuard';
+import { Flash } from './flash';
 import { Friends } from './Friends';
 import { Goal } from './Goal';
 import { Home } from './Home';
@@ -29,7 +31,7 @@ export function App() {
   }, []);
 
   // key: เปลี่ยนส่วนหลักของแอพแล้วเริ่มใหม่ หน้าที่พังไม่ติดไปหน้าอื่น (หน้าย่อยใช้ key เดียวกับหน้าหลัก ตำแหน่งที่เลื่อนไว้จึงไม่หาย)
-  return <><CrashGuard key={section(route.value)} path={route.value}><Page /></CrashGuard><TabBar /></>;
+  return <><CrashGuard key={section(route.value)} path={route.value}><Page /></CrashGuard><Flash /><TabBar /></>;
 }
 
 /** '#/stocks/history' → 'stocks' */
@@ -58,6 +60,7 @@ function Page() {
     const id = decodeURIComponent(route.value.slice('#/stocks/edit/'.length));
     return <StockEventForm key={id} id={id} />;
   }
+  if (route.value === '#/budget' || route.value.startsWith('#/budget/')) return <Budget />;
   if (route.value === '#/goal' || route.value === '#/goal/edit') return <Goal />;
   if (route.value === '#/summary') return <Summary />;
   return (

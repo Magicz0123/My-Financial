@@ -48,6 +48,14 @@ export function owlMood({ empty, incomplete, gain }: { empty: boolean; incomplet
   return gain < 0 ? { cls: 'calm', text: t('scOwlDown') } : { cls: '', text: t('scOwlOk') };
 }
 
+/** งบแยกหมวด: เตือนเรื่องที่หนักที่สุดเรื่องเดียว */
+export function budgetMood(w: Pick<WeekStatus, 'budget' | 'weekRemaining'>, over: string[], near: string[]): Mood {
+  const water = weekShare(w);
+  if (w.weekRemaining <= 0) return { cls: 'warn', text: t('scBeaverEmpty'), water };
+  if (over.length) return { cls: 'warn', text: t('scBudgetOver', over[0]), water };
+  return { cls: '', text: near.length ? t('scBudgetNear', near[0]) : t('scBudgetOk'), water };
+}
+
 export const PINS = [25, 50, 75];
 
 export function tortoiseMood({ goal, percent, reached }: Pick<GoalStatus, 'goal' | 'percent' | 'reached'>): Mood {

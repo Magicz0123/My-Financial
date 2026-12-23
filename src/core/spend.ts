@@ -4,8 +4,8 @@ import type { AppState, Category, Satang, Tx } from './types';
 /** key = id หมวดหลัก หรือ 'none' (ไม่มีหมวด) | 'fee' (ค่าธรรมเนียมโอน) | 'adjust' (ปรับยอดให้ตรงจริง) */
 export interface SpendRow { key: string; amount: Satang }
 
-/** รายจ่ายจริงของเดือน (ส่วนของเราเท่านั้น หักเงินคืนแล้ว) รวมหมวดย่อยเข้าหมวดหลัก เรียงมากไปน้อย */
-export function spendByCategory(s: AppState, month: string): { total: Satang; rows: SpendRow[] } {
+/** รายการนี้นับเข้าหมวดหลักไหน (หรือ none / fee / adjust) */
+export function spendKeyOf(s: AppState): (x: Tx) => string {
   const txById = new Map(s.txs.map((x) => [x.id, x]));
   const cats = new Map(s.categories.map((c) => [c.id, c]));
   const bills = new Map(s.bills.map((b) => [b.id, b]));
@@ -20,11 +20,17 @@ export function spendByCategory(s: AppState, month: string): { total: Satang; ro
     }
     return c.id;
   };
-  const keyOf = (x: Tx): string => {
+  return (x) => {
     if (x.kind === 'transfer' || x.kind === 'topup') return 'fee';
     if (x.kind === 'adjust') return 'adjust';
     return mainOf(x.categoryId ?? (x.billId ? bills.get(x.billId)?.categoryId : undefined) ?? (x.refundOf ? txById.get(x.refundOf)?.categoryId : undefined));
   };
+}
+
+/** รายจ่ายจริงของเดือน (ส่วนของเราเท่านั้น หักเงินคืนแล้ว) รวมหมวดย่อยเข้าหมวดหลัก เรียงมากไปน้อย */
+export function spendByCategory(s: AppState, month: string): { total: Satang; rows: SpendRow[] } {
+  const txById = new Map(s.txs.map((x) => [x.id, x]));
+  const keyOf = spendKeyOf(s);
   const sums = new Map<string, Satang>();
   let total = 0;
   for (const x of s.txs) {

@@ -93,11 +93,11 @@ export function Home() {
         {animals && <p class={`pill pill-${w.color}`}>{t(w.color === 'red' ? 'pillOver' : w.color === 'orange' ? 'pillLow' : 'pillOk')}</p>}
         {animals ? <AnimalScene animal="otter" mood={otterMood(w.color)} /> : <FieldStrip />}
         {animals ? (
-          <div class="week-card">
-            <p>{t('weekLeft', formatBaht(w.weekRemaining), w.daysLeft)}</p>
+          <a class="week-card" href="#/budget">
+            <p><span>{t('weekLeft', formatBaht(w.weekRemaining), w.daysLeft)}</span><Icon name="right" /></p>
             <div class={`meter meter-${w.color}`} aria-hidden="true" style={{ '--left': String(weekShare(w)) }}><i /></div>
-          </div>
-        ) : <p class="hero-week">{t('weekLeft', formatBaht(w.weekRemaining), w.daysLeft)}</p>}
+          </a>
+        ) : <a class="hero-week" href="#/budget">{t('weekLeft', formatBaht(w.weekRemaining), w.daysLeft)}<Icon name="right" /></a>}
       </section>
       )}
 
