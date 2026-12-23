@@ -1,7 +1,7 @@
 import { useRef, useState } from 'preact/hooks';
 import { friendBalances } from '../core/friends';
 import { formatBaht, parseBaht } from '../core/money';
-import { bkkDate } from '../core/time';
+import { bkkDate, cmpText } from '../core/time';
 import type { Friend, Tx } from '../core/types';
 import { newId, save, saveTx, state } from '../data/store';
 import { strings, t } from './strings';
@@ -117,7 +117,7 @@ export function Friends() {
           const here = panel && 'id' in panel && panel.id === f.id ? panel : null;
           const history = here?.kind === 'history'
             ? s.txs.filter((x) => !x.deleted && friendAmount(x, f.id) > 0)
-              .sort((a, c) => c.date.localeCompare(a.date) || c.createdAt.localeCompare(a.createdAt)) : [];
+              .sort((a, c) => cmpText(c.date, a.date) || cmpText(c.createdAt, a.createdAt)) : [];
           return (
             <div key={f.id} class="pending-row">
               <div class="row">

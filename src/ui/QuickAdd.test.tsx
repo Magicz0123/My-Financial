@@ -92,6 +92,35 @@ describe('QuickAdd', () => {
     expect(lastTx()).toMatchObject({ kind: 'expense', amount: 60000, splits: [{ friendId: 'f1', amount: 20000 }, { friendId: 'f2', amount: 20000 }] });
   });
 
+  it('split shows what each person pays before saving', () => {
+    const { getByLabelText, getByRole, getByTestId, queryByTestId } = render(<QuickAdd />);
+    type(getByLabelText('ยอดเงิน (บาท)'), '600');
+    fireEvent.click(getByRole('button', { name: 'หาร' }));
+    expect(queryByTestId('qa-share')).toBeNull();
+    fireEvent.click(getByRole('checkbox', { name: 'แนน' }));
+    expect(getByTestId('qa-share').textContent).toBe('เราจ่ายเอง฿300แนน฿300');
+    fireEvent.click(getByRole('button', { name: 'กำหนดเอง' }));
+    type(getByLabelText('ยอดของ แนน (บาท)'), '150');
+    expect(getByTestId('qa-share').textContent).toBe('เราจ่ายเอง฿450แนน฿150');
+  });
+  it('the new-friend box stays closed until asked for, and picks the friend that was added', async () => {
+    const { getByLabelText, getByRole, queryByLabelText } = render(<QuickAdd />);
+    fireEvent.click(getByRole('button', { name: 'หาร' }));
+    expect(queryByLabelText('ชื่อเพื่อนใหม่')).toBeNull();
+    fireEvent.click(getByRole('button', { name: 'เพื่อนใหม่' }));
+    type(getByLabelText('ชื่อเพื่อนใหม่'), 'ฟ้า');
+    fireEvent.click(getByRole('button', { name: 'เพิ่มเพื่อน' }));
+    await waitFor(() => expect((getByRole('checkbox', { name: 'ฟ้า' }) as HTMLInputElement).checked).toBe(true));
+    expect(queryByLabelText('ชื่อเพื่อนใหม่')).toBeNull();
+  });
+  it('friend paid tells who we owe', () => {
+    const { getByLabelText, getByRole, getByTestId } = render(<QuickAdd />);
+    type(getByLabelText('ยอดเงิน (บาท)'), '120');
+    fireEvent.click(getByRole('button', { name: 'เพื่อนจ่ายแทน' }));
+    fireEvent.click(getByRole('radio', { name: 'บอย' }));
+    expect(getByTestId('qa-share').textContent).toBe('เราติดเงิน บอย฿120');
+  });
+
   it('friend paid saves friend_paid without wallet', async () => {
     const { getByLabelText, getByRole } = render(<QuickAdd />);
     type(getByLabelText('ยอดเงิน (บาท)'), '120');
@@ -191,6 +220,16 @@ describe('QuickAdd', () => {
     expect(lastTx()).toMatchObject({ kind: 'income', amount: 1500000, incomeKind: 'salary', walletId: 'w2' });
   });
 
+  it('opened from the goal page: transfer into that wallet, then back to the goal page', async () => {
+    route.value = '#/add?to=w-s';
+    const { container, getByText } = render(<QuickAdd />);
+    expect(container.querySelector<HTMLSelectElement>('#qa-to')!.value).toBe('w-s');
+    expect(container.querySelector('.qa-head a')!.getAttribute('href')).toBe('#/goal');
+    type(container.querySelector<HTMLInputElement>('input[inputmode="decimal"]')!, '500');
+    fireEvent.click(getByText('บันทึก'));
+    await waitFor(() => expect(route.value).toBe('#/goal'));
+    expect(lastTx()).toMatchObject({ kind: 'transfer', amount: 50000, toWalletId: 'w-s' });
+  });
   it('transfer with fee saves one transfer tx', async () => {
     const { getByLabelText, getByRole } = render(<QuickAdd />);
     fireEvent.click(getByRole('button', { name: 'โอนย้าย' }));

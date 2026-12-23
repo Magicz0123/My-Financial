@@ -1,9 +1,11 @@
 import { useEffect } from 'preact/hooks';
+import { state } from '../data/store';
 import { portfolio, refreshPrices, stockEvents } from '../data/stocks';
+import { SpendChart } from './SpendChart';
 import { t } from './strings';
 import { baht, signedBaht, signedPct } from './stockFmt';
 
-/** หน้าสรุป (เฟส 1 ยังไม่มีแดชบอร์ด): ตอนนี้มีเฉพาะการ์ดหุ้น */
+/** หน้าสรุป: รายจ่ายตามหมวดของเดือน + การ์ดหุ้น */
 export function Summary() {
   useEffect(() => { void refreshPrices(); }, []);
   const tot = portfolio.value.total;
@@ -14,6 +16,7 @@ export function Summary() {
         <h1 class="title">{t('pfSummaryTitle')}</h1>
         <a class="btn-quiet" href="#/" aria-label={t('qaClose')}>✕</a>
       </div>
+      {state.value && <SpendChart s={state.value} />}
       {has ? (
         <a class="card card-col" href="#/stocks" data-testid="stock-card">
           <span class="muted small"><span aria-hidden="true">📈 </span>{t('pfTitle')}{tot.incomplete && <span class="badge badge-warn">{t('pfIncomplete')}</span>}</span>

@@ -1,3 +1,4 @@
+import { cmpText } from '../core/time';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { confirmInbox, discardInbox, isDuplicate, slipUploadInfo, SlipUploadError, uploadSlips } from '../data/stocks';
 import type { Wallet } from '../core/types';
@@ -91,7 +92,7 @@ function SlipPicture({ hash }: { hash: string }) {
 }
 
 export function StockInbox() {
-  const items = stockInbox.value.filter((x) => x.status === 'review').sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+  const items = stockInbox.value.filter((x) => x.status === 'review').sort((a, b) => cmpText(a.createdAt, b.createdAt));
   const [forms, setForms] = useState<Record<string, Form>>({});
   const [notDup, setNotDup] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);

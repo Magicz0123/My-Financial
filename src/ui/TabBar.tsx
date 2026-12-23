@@ -8,8 +8,8 @@ import { theme } from './theme';
 
 const isForm = (p: string) => /^#\/(add($|\?)|stocks\/(new$|edit\/))/.test(p);
 
-/** หน้าย่อยของพอร์ตยังนับเป็นแท็บพอร์ต */
-const tabOf = (p: string) => (/^#\/stocks\/(gain$|history$|hold\/)/.test(p) ? '#/stocks' : p);
+/** หน้าย่อยของพอร์ตและเป้าหมายยังนับเป็นแท็บเดิม */
+const tabOf = (p: string) => (/^#\/stocks\/(gain$|history$|hold\/)/.test(p) ? '#/stocks' : p === '#/goal/edit' ? '#/goal' : p);
 
 /** เมนูล่าง เฉพาะธีมสีตามสัตว์ (ธีมเดิมใช้เมนูในหน้าแรก) หน้าฟอร์มไม่แสดง เพื่อไม่ให้กดพลาดระหว่างกรอก */
 export function TabBar() {
@@ -18,7 +18,7 @@ export function TabBar() {
   if (theme.value !== 'animals' || !getConfig() || isForm(path) || (dbBlocked.value && !state.value)) return null;
   const tabs: [string, string, IconName][] = [
     ['#/', t('tabHome'), 'home'], ['#/tx', t('tabTx'), 'list'], ['#/stocks', t('tabStocks'), 'chart'],
-    ['#/summary', t('menuSummary'), 'bars'], ['#/stocks/tax', t('tabTax'), 'acorn'],
+    ['#/goal', t('tabGoal'), 'flag'], ['#/stocks/tax', t('tabTax'), 'acorn'],
   ];
   return (
     <nav class="tabs no-print" aria-label={t('tabsLabel')}>

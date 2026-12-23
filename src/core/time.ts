@@ -15,6 +15,8 @@ function fromUtcMs(ms: number): DateStr {
 export function isDateStr(d: string): boolean {
   return /^\d{4}-\d{2}-\d{2}$/.test(d) && fromUtcMs(toUtcMs(d)) === d;
 }
+/** เรียงข้อความวันที่/เวลา แถวเก่าในชีตอาจไม่มีค่าในช่องนี้: นับเป็นค่าว่าง ไม่ทำให้หน้าพัง */
+export const cmpText = (a: unknown, b: unknown): number => String(a ?? '').localeCompare(String(b ?? ''));
 /** วันที่ตามเวลาไทย (UTC+7) ไม่พึ่ง timezone ของเครื่อง */
 export function bkkDate(now: Date): DateStr {
   return fromUtcMs(now.getTime() + 7 * 3600e3);

@@ -144,12 +144,13 @@ export function Home() {
       </section>
 
       <nav class="cards" aria-label={t('menuTitle')}>
-        {/* ธีมสีตามสัตว์: รายการ หุ้น สรุป อยู่ในแถบเมนูล่าง ตั้งค่าอยู่มุมบน */}
+        {/* ธีมสีตามสัตว์: รายการ หุ้น เป้าหมาย อยู่ในแถบเมนูล่าง ตั้งค่าอยู่มุมบน */}
         {!animals && <a class="card" href="#/tx"><CardIcon emoji="🧾" name="list" /><span>{t('menuTx')}</span></a>}
         <a class="card" href="#/wallets"><CardIcon emoji="👛" name="wallet" /><span>{t('menuWallets')}</span></a>
         <a class="card" href="#/categories"><CardIcon emoji="🏷️" name="tag" /><span>{t('menuCategories')}</span></a>
         {!animals && <a class="card" href="#/stocks"><CardIcon emoji="📈" name="chart" /><span>{t('menuStocks')}</span></a>}
-        {!animals && <a class="card" href="#/summary"><CardIcon emoji="📊" name="bars" /><span>{t('menuSummary')}</span></a>}
+        {!animals && <a class="card" href="#/goal"><CardIcon emoji="🎯" name="flag" /><span>{t('tabGoal')}</span></a>}
+        <a class="card" href="#/summary"><CardIcon emoji="📊" name="bars" /><span>{t('menuSummary')}</span></a>
         {!animals && <a class="card" href="#/settings"><CardIcon emoji="⚙️" name="gear" /><span>{t('menuSettings')}</span></a>}
       </nav>
 

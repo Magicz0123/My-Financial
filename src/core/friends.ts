@@ -1,3 +1,4 @@
+import { cmpText } from './time';
 import type { AppState, DateStr, Friend, Satang, Split, Tx } from './types';
 import { effectOf } from './effects';
 
@@ -11,7 +12,7 @@ interface Item { date: DateStr; amount: Satang } // amount > 0 เสมอ; ท
 export function friendBalances(state: AppState): Record<string, { net: Satang; oldestOpen?: DateStr }> {
   const byId = new Map(state.txs.map((t) => [t.id, t]));
   const ordered = state.txs.filter((t) => !t.deleted)
-    .sort((a, b) => a.date.localeCompare(b.date) || a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id));
+    .sort((a, b) => cmpText(a.date, b.date) || cmpText(a.createdAt, b.createdAt) || a.id.localeCompare(b.id));
   const queues: Record<string, { sign: 1 | -1; items: Item[] }> = {};
   for (const t of ordered) {
     for (const [fid, delta] of Object.entries(effectOf(t, byId).friend)) {

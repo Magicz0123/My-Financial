@@ -114,7 +114,8 @@ function byOrder(a: StockEvent, b: StockEvent): number {
   if (a.date !== b.date) return a.date < b.date ? -1 : 1;
   const k = (KIND_RANK[a.kind] ?? 99) - (KIND_RANK[b.kind] ?? 99);
   if (k !== 0) return k;
-  if (a.createdAt !== b.createdAt) return a.createdAt < b.createdAt ? -1 : 1;
+  const ca = a.createdAt ?? '', cb = b.createdAt ?? ''; // แถวเก่าอาจไม่มีเวลาบันทึก
+  if (ca !== cb) return ca < cb ? -1 : 1;
   return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
 }
 

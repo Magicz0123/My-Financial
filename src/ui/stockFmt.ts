@@ -38,7 +38,8 @@ export function bkkTime(at: string): string {
   if (Number.isNaN(d.getTime())) return '—';
   return new Date(d.getTime() + 7 * 3600e3).toISOString().slice(11, 16);
 }
-export function thaiShort(date: string): string {
+export function thaiShort(date: string | undefined): string {
+  if (typeof date !== 'string' || !/^\d{4}-\d{2}-\d{2}/.test(date)) return '—';
   const [y, m, d] = date.split('-').map(Number);
   return t('dateTh', d, strings.monthShort[m - 1], y + 543);
 }

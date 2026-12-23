@@ -2,6 +2,7 @@ import 'fake-indexeddb/auto';
 import { act, cleanup, render, waitFor } from '@testing-library/preact';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AnimalScene } from './AnimalScene';
+import { Goal } from './Goal';
 import { Home } from './Home';
 import { Portfolio } from './Portfolio';
 import { TaxYear } from './TaxYear';
@@ -33,7 +34,7 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); applyTheme('wheat'); vi.useRealTimers(); vi.unstubAllGlobals(); });
 
-const pages = [['otter', Home], ['beaver', Transactions], ['owl', Portfolio], ['squirrel', TaxYear]] as const;
+const pages = [['otter', Home], ['beaver', Transactions], ['owl', Portfolio], ['squirrel', TaxYear], ['tortoise', Goal]] as const;
 
 describe('AnimalScene on pages', () => {
   it.each(pages)('%s shows on its page in the animal theme', async (animal, Page) => {
@@ -41,7 +42,7 @@ describe('AnimalScene on pages', () => {
     const { container } = render(<Page />);
     const el = container.querySelector(`.scene[data-animal-scene="${animal}"]`)!;
     expect(el).toBeTruthy();
-    await waitFor(() => expect(el.querySelector(`svg .${animal}`)).toBeTruthy());
+    await waitFor(() => expect(el.querySelector(`svg .${animal === 'tortoise' ? 'tort' : animal}`)).toBeTruthy());
     expect(el.querySelectorAll('svg:not([aria-hidden="true"])').length).toBe(0); // ภาพตกแต่ง
     expect(el.querySelector('.scene-say')!.textContent).not.toBe('');
     expect(el.classList.contains('no-print')).toBe(true);

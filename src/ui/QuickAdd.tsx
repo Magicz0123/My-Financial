@@ -1,11 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { equalSplit, friendsByUsage } from '../core/friends';
-import { parseBaht } from '../core/money';
-import { bkkDate } from '../core/time';
+import { formatBaht, parseBaht } from '../core/money';
+import { bkkDate, cmpText } from '../core/time';
 import type { Category, Satang, Split, Tx } from '../core/types';
 import { newId, save, saveTx, state } from '../data/store';
+import { Icon, type IconName } from './Icon';
 import { navigate, route } from './router';
 import { strings, t } from './strings';
+import { Kv } from './SubPage';
 
 type Tab = 'expense' | 'income' | 'transfer';
 type Mode = 'normal' | 'split' | 'friend_paid' | 'savings' | 'extra';
@@ -18,19 +20,26 @@ const modeOf = (tx?: Tx): Mode =>
 export const EDITABLE_KINDS: Tx['kind'][] = ['expense', 'friend_paid', 'savings_spend', 'extra_spend', 'income', 'transfer'];
 const INCOME_KINDS = ['salary', 'weekly', 'extra'] as const;
 const TOP = 8;
+const MODES: [Mode, IconName, 'qaSplit' | 'qaFriendPaid' | 'qaSavingsSpend' | 'qaExtraSpend'][] = [
+  ['split', 'users', 'qaSplit'], ['friend_paid', 'card', 'qaFriendPaid'], ['savings', 'wallet', 'qaSavingsSpend'], ['extra', 'star', 'qaExtraSpend'],
+];
+/** ตัวอักษรในวงกลม: พยัญชนะตัวแรก ข้ามสระหน้า (เ แ โ ใ ไ) */
+const initialOf = (name: string) => [...name.replace(/^[เแโใไ]+/, '')][0] ?? '?';
 
 export function QuickAdd() {
   const s = state.value;
-  const editId = new URLSearchParams(route.value.split('?')[1] ?? '').get('edit');
+  const query = new URLSearchParams(route.value.split('?')[1] ?? '');
+  const editId = query.get('edit');
+  const topupTo = editId ? null : query.get('to'); // มาจากหน้าเป้าหมาย: โอนเข้ากระเป๋านี้ เสร็จแล้วกลับไปหน้านั้น
   const orig = editId ? s?.txs.find((x) => x.id === editId && !x.deleted && EDITABLE_KINDS.includes(x.kind)) : undefined;
   const amountRef = useRef<HTMLInputElement>(null);
-  const [tab, setTab] = useState<Tab>(() => tabOf(orig));
+  const [tab, setTab] = useState<Tab>(() => (topupTo ? 'transfer' : tabOf(orig)));
   const [modeState, setMode] = useState<Mode>(() => modeOf(orig));
   const busyRef = useRef(false);
   const [amountText, setAmountText] = useState(() => (orig ? bahtText(orig.amount) : ''));
   const [date, setDate] = useState(() => orig?.date ?? bkkDate(new Date()));
   const [walletPick, setWalletPick] = useState<string | null>(orig?.walletId ?? null);
-  const [toWallet, setToWallet] = useState<string | null>(orig?.toWalletId ?? null);
+  const [toWallet, setToWallet] = useState<string | null>(orig?.toWalletId ?? topupTo);
   const [feeText, setFeeText] = useState(() => (orig?.fee ? bahtText(orig.fee) : ''));
   const [picked, setPicked] = useState<string[]>(() => orig?.splits?.map((x) => x.friendId) ?? []);
   const [custom, setCustom] = useState(() => !!orig?.splits?.length);
@@ -40,6 +49,7 @@ export function QuickAdd() {
   const [noteText, setNoteText] = useState(() => orig?.note ?? '');
   const [noteOpen, setNoteOpen] = useState(() => !!orig?.note);
   const [newName, setNewName] = useState('');
+  const [addOpen, setAddOpen] = useState(false);
   const [showAll, setShowAll] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -55,7 +65,7 @@ export function QuickAdd() {
   const lastWallet = useMemo(() => {
     const usable = (id?: string) => wallets.some((w) => w.id === id && w.role === 'normal');
     const live = (s?.txs ?? []).filter((x) => !x.deleted && usable(x.walletId));
-    live.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+    live.sort((a, b) => cmpText(b.createdAt, a.createdAt));
     return live[0]?.walletId ?? wallets.find((w) => w.role === 'normal')?.id ?? wallets[0]?.id;
   }, [s, wallets]);
 
@@ -73,8 +83,10 @@ export function QuickAdd() {
   if (!s) return <main class="page"><p class="muted">{t('loading')}</p></main>;
   if (editId && !orig) return <main class="page"><p class="muted">{t('qaNotFound')}</p><a class="btn" href="#/tx">{t('txTitle')}</a></main>;
 
+  const back = orig ? '#/tx' : topupTo ? '#/goal' : '#/';
   const amount = parseBaht(amountText);
   const walletId = walletPick && wallets.some((w) => w.id === walletPick) ? walletPick : lastWallet;
+  const nameOf = (id: string) => s.friends.find((f) => f.id === id)?.name ?? '';
   const label = (c: Category) => {
     const p = c.parentId ? s.categories.find((x) => x.id === c.parentId) : undefined;
     return p ? `${p.name}›${c.name}` : c.name;
@@ -114,7 +126,7 @@ export function QuickAdd() {
         ...tx, id: orig?.id ?? newId(), createdAt: orig?.createdAt ?? new Date().toISOString(),
         ...(orig?.merchant ? { merchant: orig.merchant } : {}), ...(noteText.trim() ? { note: noteText.trim() } : {}),
       });
-      navigate(orig ? '#/tx' : '#/');
+      navigate(back);
     } catch {
       setError(t('qaErrSave')); setBusy(false);
     } finally {
@@ -159,7 +171,7 @@ export function QuickAdd() {
     } catch {
       setError(t('qaErrAddFriend')); return;
     }
-    setError(''); setNewName('');
+    setError(''); setNewName(''); setAddOpen(false);
     if (mode === 'friend_paid') setPaidBy(id); else setPicked((p) => [...p, id]);
   };
 
@@ -176,7 +188,7 @@ export function QuickAdd() {
     <main class="page">
       <div class="qa-head">
         <h1 class="title">{orig ? t('qaEditTitle') : t('qaTitle')}</h1>
-        <a class="btn-quiet" href={orig ? '#/tx' : '#/'} aria-label={t('qaClose')}>✕</a>
+        <a class="btn-quiet" href={back} aria-label={t('qaClose')}>✕</a>
       </div>
 
       <div class="qa-tabs" role="group" aria-label={t('qaTabsLabel')}>
@@ -199,37 +211,61 @@ export function QuickAdd() {
       </div>
 
       {tab === 'expense' && (
-        <div class="qa-chips">
-          <button type="button" class="chip" aria-pressed={mode === 'split'} onClick={() => chooseMode('split')}><span aria-hidden="true">👥 </span>{t('qaSplit')}</button>
-          <button type="button" class="chip" aria-pressed={mode === 'friend_paid'} onClick={() => chooseMode('friend_paid')}>{t('qaFriendPaid')}</button>
-          <button type="button" class="chip" aria-pressed={mode === 'savings'} onClick={() => chooseMode('savings')}>{t('qaSavingsSpend')}</button>
-          <button type="button" class="chip" aria-pressed={mode === 'extra'} onClick={() => chooseMode('extra')}>{t('qaExtraSpend')}</button>
+        <div class="qa-modes" role="group" aria-label={t('qaHow')}>
+          {MODES.map(([m, icon, key]) => (
+            <button key={m} type="button" aria-pressed={mode === m} onClick={() => chooseMode(m)}>
+              <span class="dot" aria-hidden="true"><Icon name={icon} /></span>{t(key)}
+            </button>
+          ))}
         </div>
       )}
 
       {tab === 'expense' && funds.length > 1 && walletSelect('qa-fund', fundId, setFundPick, t('qaFromWallet'), funds)}
 
       {tab === 'expense' && (mode === 'split' || mode === 'friend_paid') && (
-        <fieldset class="qa-panel">
-          <legend>{t('qaFriends')}</legend>
-          {friends.map((f) => mode === 'split' ? (
-            <div key={f.id}>
-              <label><input type="checkbox" checked={picked.includes(f.id)} onChange={() => toggleFriend(f.id)} /> {f.name}</label>
-              {custom && picked.includes(f.id) && (
-                <label class="field">{t('qaFriendAmount', f.name)}
-                  <input type="text" inputMode="decimal" value={customText[f.id] ?? ''}
-                    onInput={(e) => { const v = (e.currentTarget as HTMLInputElement).value; setCustomText((c) => ({ ...c, [f.id]: v })); }} />
-                </label>
-              )}
+        <fieldset class="panel qa-friends">
+          <legend class="sr-only">{t('qaFriends')}</legend>
+          <p class="section-title" aria-hidden="true">{t(mode === 'split' ? 'qaSplitWith' : 'qaPaidBy')}</p>
+          <div class="people">
+            {friends.map((f) => (
+              <label key={f.id} class="person">
+                {mode === 'split'
+                  ? <input type="checkbox" checked={picked.includes(f.id)} onChange={() => toggleFriend(f.id)} />
+                  : <input type="radio" name="qa-paidby" checked={paidBy === f.id} onChange={() => setPaidBy(f.id)} />}
+                <i aria-hidden="true">{initialOf(f.name)}</i><span>{f.name}</span>
+              </label>
+            ))}
+            {!addOpen && <button type="button" class="person" onClick={() => setAddOpen(true)}><i aria-hidden="true">+</i><span>{t('qaNewFriendOpen')}</span></button>}
+          </div>
+          {addOpen && (
+            <div class="add-friend">
+              <label class="field">{t('qaNewFriend')}
+                <input type="text" autoComplete="off" value={newName} onInput={(e) => setNewName((e.currentTarget as HTMLInputElement).value)} />
+              </label>
+              <button type="button" class="btn-quiet" onClick={() => void addFriend()}>{t('qaAddFriend')}</button>
             </div>
-          ) : (
-            <label key={f.id}><input type="radio" name="qa-paidby" checked={paidBy === f.id} onChange={() => setPaidBy(f.id)} /> {f.name}</label>
+          )}
+          {mode === 'split' && picked.length > 0 && (
+            <div class="pf-tabs" role="group" aria-label={t('qaSplit')}>
+              <button type="button" class="qa-tab" aria-pressed={!custom} onClick={() => setCustom(false)}>{t('qaEqual')}</button>
+              <button type="button" class="qa-tab" aria-pressed={custom} onClick={() => setCustom(true)}>{t('qaCustom')}</button>
+            </div>
+          )}
+          {mode === 'split' && custom && friends.filter((f) => picked.includes(f.id)).map((f) => (
+            <label key={f.id} class="field">{t('qaFriendAmount', f.name)}
+              <input type="text" inputMode="decimal" autoComplete="off" value={customText[f.id] ?? ''}
+                onInput={(e) => { const v = (e.currentTarget as HTMLInputElement).value; setCustomText((c) => ({ ...c, [f.id]: v })); }} />
+            </label>
           ))}
-          {mode === 'split' && <button type="button" class="chip" aria-pressed={custom} onClick={() => setCustom((c) => !c)}>{t('qaCustom')}</button>}
-          <label class="field">{t('qaNewFriend')}
-            <input type="text" value={newName} onInput={(e) => setNewName((e.currentTarget as HTMLInputElement).value)} />
-          </label>
-          <button type="button" class="btn-quiet" onClick={() => void addFriend()}>{t('qaAddFriend')}</button>
+          {amount !== null && mode === 'split' && splits && (
+            <div class="qa-share" data-testid="qa-share">
+              <Kv k={t('qaMyShare')}><strong>{formatBaht(amount - splits.reduce((a, x) => a + x.amount, 0))}</strong></Kv>
+              {splits.map((x) => <Kv key={x.friendId} k={nameOf(x.friendId)}>{formatBaht(x.amount)}</Kv>)}
+            </div>
+          )}
+          {amount !== null && mode === 'friend_paid' && paidBy && (
+            <div class="qa-share" data-testid="qa-share"><Kv k={t('qaOwe', nameOf(paidBy))}><strong>{formatBaht(amount)}</strong></Kv></div>
+          )}
         </fieldset>
       )}
 

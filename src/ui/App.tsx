@@ -3,7 +3,9 @@ import { getConfig } from '../data/api';
 import { dbBlocked, loadLocal, startAutoSync, state, sync } from '../data/store';
 import { Bills } from './Bills';
 import { Categories } from './Categories';
+import { CrashGuard } from './CrashGuard';
 import { Friends } from './Friends';
+import { Goal } from './Goal';
 import { Home } from './Home';
 import { Pending } from './Pending';
 import { Portfolio } from './Portfolio';
@@ -26,8 +28,12 @@ export function App() {
     return () => { if (typeof stop === 'function') stop(); };
   }, []);
 
-  return <><Page /><TabBar /></>;
+  // key: เปลี่ยนส่วนหลักของแอพแล้วเริ่มใหม่ หน้าที่พังไม่ติดไปหน้าอื่น (หน้าย่อยใช้ key เดียวกับหน้าหลัก ตำแหน่งที่เลื่อนไว้จึงไม่หาย)
+  return <><CrashGuard key={section(route.value)} path={route.value}><Page /></CrashGuard><TabBar /></>;
 }
+
+/** '#/stocks/history' → 'stocks' */
+const section = (path: string) => path.replace(/^#\//, '').split(/[/?]/)[0] || 'home';
 
 function Page() {
   // ฐานข้อมูลอัปเกรดไม่ได้เพราะแอพเปิดค้างอยู่ที่อื่น: บอกผู้ใช้แทนการค้างหน้าโหลด
@@ -38,9 +44,9 @@ function Page() {
     return <QuickAdd key={`${route.value}|${state.value ? 1 : 0}`} />;
   }
   if (route.value === '#/tx') return <Transactions />;
-  if (route.value === '#/categories') return <Categories />;
+  if (route.value === '#/categories' || route.value.startsWith('#/categories/')) return <Categories />;
   if (route.value === '#/settings' || route.value.startsWith('#/settings/')) return <Settings />;
-  if (route.value === '#/wallets') return <Wallets />;
+  if (route.value === '#/wallets' || route.value.startsWith('#/wallets/')) return <Wallets />;
   if (route.value === '#/pending') return <Pending />;
   if (route.value === '#/friends') return <Friends />;
   if (route.value === '#/bills') return <Bills />;
@@ -52,6 +58,7 @@ function Page() {
     const id = decodeURIComponent(route.value.slice('#/stocks/edit/'.length));
     return <StockEventForm key={id} id={id} />;
   }
+  if (route.value === '#/goal' || route.value === '#/goal/edit') return <Goal />;
   if (route.value === '#/summary') return <Summary />;
   return (
     <main class="page">

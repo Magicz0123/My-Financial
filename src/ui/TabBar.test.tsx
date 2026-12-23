@@ -33,7 +33,7 @@ describe('bottom tab bar (animals theme)', () => {
   it('has the five main pages and marks the open one', () => {
     applyTheme('animals');
     const { container } = render(<App />);
-    expect(hrefs(bar(container))).toEqual(['#/', '#/tx', '#/stocks', '#/summary', '#/stocks/tax']);
+    expect(hrefs(bar(container))).toEqual(['#/', '#/tx', '#/stocks', '#/goal', '#/stocks/tax']);
     for (const href of hrefs(bar(container))) {
       act(() => navigate(href!));
       const on = [...bar(container)!.querySelectorAll('[aria-current="page"]')];
@@ -46,7 +46,7 @@ describe('bottom tab bar (animals theme)', () => {
     navigate(path);
     expect(bar(render(<App />).container)).toBeNull();
   });
-  it.each([['#/stocks/gain', '#/stocks'], ['#/stocks/history', '#/stocks'], ['#/stocks/hold/US/AAPL', '#/stocks'], ['#/settings/budget', undefined]])('%s keeps %s marked', (path, tab) => {
+  it.each([['#/stocks/gain', '#/stocks'], ['#/stocks/history', '#/stocks'], ['#/stocks/hold/US/AAPL', '#/stocks'], ['#/goal/edit', '#/goal'], ['#/settings/budget', undefined]])('%s keeps %s marked', (path, tab) => {
     applyTheme('animals');
     navigate(path);
     const { container } = render(<App />);
@@ -62,7 +62,7 @@ describe('bottom tab bar (animals theme)', () => {
     applyTheme(id);
     const { container } = render(<App />);
     expect(bar(container)).toBeNull();
-    expect(hrefs(container.querySelector('.home nav.cards'))).toEqual(['#/tx', '#/wallets', '#/categories', '#/stocks', '#/summary', '#/settings']);
+    expect(hrefs(container.querySelector('.home nav.cards'))).toEqual(['#/tx', '#/wallets', '#/categories', '#/stocks', '#/goal', '#/summary', '#/settings']);
     expect(container.querySelector('.home-bar')).toBeNull();
     expect(container.querySelector('.meter')).toBeNull();
     act(() => navigate('#/tx'));
@@ -75,7 +75,7 @@ describe('home in the animals theme', () => {
     applyTheme('animals');
     const { container } = render(<App />);
     const all = hrefs(container);
-    for (const h of ['#/tx', '#/wallets', '#/categories', '#/stocks', '#/summary', '#/settings']) expect(all).toContain(h);
+    for (const h of ['#/tx', '#/wallets', '#/categories', '#/stocks', '#/goal', '#/summary', '#/settings']) expect(all).toContain(h);
   });
   it('shows the same numbers, plus how much of the week is left', () => {
     const text = (id: 'wheat' | 'animals', sel: string) => { applyTheme(id); const r = render(<App />).container.querySelector(sel)!.textContent; cleanup(); return r; };

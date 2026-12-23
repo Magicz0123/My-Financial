@@ -1,6 +1,6 @@
 import type { ComponentChildren } from 'preact';
 import { useEffect, useRef, useState } from 'preact/hooks';
-import { bkkDate } from '../core/time';
+import { bkkDate, cmpText } from '../core/time';
 import { costMethod, dailyRate, ledger, portfolio, prices, pricesError, refreshPrices, setCostMethod, setManualPrice, stockEvents, usdThbEffective } from '../data/stocks';
 import { realizedAs, type CostMethod } from '../stocks/ledger';
 import { isPriceStale } from '../stocks/staleness';
@@ -16,7 +16,7 @@ import { owlMood } from './sceneMood';
 import { Kv, SubHead, useSubPageScroll } from './SubPage';
 import { strings, t } from './strings';
 import { label, NUM } from './stockForm';
-import { baht, exact, num, priceAtLabel, signedBaht, signedPct, thaiShort } from './stockFmt';
+import { baht, bkkTime, exact, num, priceAtLabel, signedBaht, signedPct, thaiShort } from './stockFmt';
 import { theme } from './theme';
 
 export const REFRESH_MS = 15 * 60 * 1000;
@@ -226,7 +226,7 @@ function Tile({ href, icon, text }: { href: string; icon: IconName; text: string
 
 function detailOf(e: StockEvent): string {
   const r = e as unknown as Record<string, string | undefined>;
-  return NUM[e.kind].filter((k) => r[k] !== undefined && r[k] !== '').map((k) => `${label(k)} ${r[k]}`).join(' · ');
+  return (NUM[e.kind] ?? []).filter((k) => r[k] !== undefined && r[k] !== '').map((k) => `${label(k)} ${r[k]}`).join(' · ');
 }
 
 const posRate = (v: string | null | undefined): Q | null => {
@@ -289,7 +289,7 @@ function SaleLines({ e, method }: { e: StockEvent; method: CostMethod }) {
 function History() {
   const method = costMethod.value;
   const list = stockEvents.value.filter((e) => !e.deleted)
-    .sort((a, b) => b.date.localeCompare(a.date) || b.createdAt.localeCompare(a.createdAt));
+    .sort((a, b) => cmpText(b.date, a.date) || cmpText(b.createdAt, a.createdAt));
   if (list.length === 0) return <p class="muted">{t('pfHistoryEmpty')}</p>;
   return (
     <ul class="rows">
@@ -297,9 +297,9 @@ function History() {
         const trade = tradeView(e, null) !== null; // ซื้อ/ขายที่มีจำนวนหุ้น: แสดงแบบต่อหุ้น + ยอดรวม
         return (
           <li key={e.id} class="pf-hist-item">
-            <a class="row pf-hist" data-testid="pf-hist" href={`#/stocks/edit/${e.id}`} aria-label={`${t('pfHistoryEdit')} ${thaiShort(e.date)} ${strings.siKinds[e.kind]}`}>
+            <a class="row pf-hist" data-testid="pf-hist" href={`#/stocks/edit/${e.id}`} aria-label={`${t('pfHistoryEdit')} ${thaiShort(e.date)} ${strings.siKinds[e.kind] ?? t('pfKindUnknown')}`}>
               <span>
-                <strong>{strings.siKinds[e.kind] ?? e.kind}</strong>{e.symbol ? ` ${e.symbol}` : ''}<br />
+                <strong>{strings.siKinds[e.kind] ?? t('pfKindUnknown')}</strong>{e.symbol ? ` ${e.symbol}` : ''}<br />
                 <span class="small muted">{thaiShort(e.date)}{!trade && detailOf(e) && ` · ${detailOf(e)}`}</span>
               </span>
               <span aria-hidden="true">✎</span>
@@ -359,6 +359,7 @@ export function Portfolio() {
   const path = route.value;
   const [busy, setBusy] = useState(false);
   const busyRef = useRef(false);
+  const [checked, setChecked] = useState('');
   useSubPageScroll(path, HOME);
 
   // ดึงราคาตอนเปิด และทุก 15 นาทีระหว่างหน้านี้ (รวมหน้าย่อย) เปิดอยู่ เลิกจับเวลาเมื่อออกจากหน้า
@@ -371,7 +372,8 @@ export function Portfolio() {
   const manualRefresh = async () => {
     if (busyRef.current) return;
     busyRef.current = true; setBusy(true);
-    try { await refreshPrices(); } finally { busyRef.current = false; setBusy(false); }
+    setChecked('');
+    try { await refreshPrices(); setChecked(bkkTime(new Date().toISOString())); } finally { busyRef.current = false; setBusy(false); }
   };
 
   const now = new Date();
@@ -464,8 +466,9 @@ export function Portfolio() {
 
       <div class="list-head">
         <h2 class="section-title">{t('pfHoldings')}</h2>
-        <button type="button" class="icon-btn" aria-label={t('pfRefresh')} disabled={busy} onClick={manualRefresh}><Icon name="refresh" /></button>
+        <button type="button" class="icon-btn" aria-label={t('pfRefresh')} disabled={busy} onClick={manualRefresh}><span class={busy ? 'spin' : ''}><Icon name="refresh" /></span></button>
       </div>
+      <p class="muted small pf-checked" role="status">{busy ? t('pfRefreshing') : checked && !pricesError.value ? t('pfRefreshed', checked, p.rows.some((r) => r.market === 'TH')) : ''}</p>
       {p.rows.length === 0 && <p class="muted">{t('pfNoHoldings')}</p>}
       {(p.rows.length > 0 || !isZero(usdLeft)) && (
         <ul class="list">

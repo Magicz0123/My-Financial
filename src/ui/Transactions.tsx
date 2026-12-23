@@ -1,6 +1,6 @@
 import { useRef, useState } from 'preact/hooks';
 import { formatBaht, parseBaht } from '../core/money';
-import { bkkDate } from '../core/time';
+import { bkkDate, cmpText } from '../core/time';
 import type { AppState, Tx } from '../core/types';
 import { newId, save, saveTx, state } from '../data/store';
 import { EDITABLE_KINDS } from './QuickAdd';
@@ -39,7 +39,7 @@ export function Transactions() {
   const [error, setError] = useState('');
 
   if (!s) return <main class="page"><p class="muted">{t('loading')}</p></main>;
-  const live = s.txs.filter((x) => !x.deleted).sort((a, b) => b.date.localeCompare(a.date) || b.createdAt.localeCompare(a.createdAt));
+  const live = s.txs.filter((x) => !x.deleted).sort((a, b) => cmpText(b.date, a.date) || cmpText(b.createdAt, a.createdAt));
   const days: { date: string; items: Tx[] }[] = [];
   for (const x of live) {
     const last = days[days.length - 1];

@@ -90,6 +90,13 @@ describe('Portfolio', () => {
     expect(container.textContent).toContain('60.00');
   });
 
+  it('the refresh button asks for prices again and says when it finished', async () => {
+    const { getByLabelText, findByText } = render(<Portfolio />);
+    refreshPrices.mockClear();
+    fireEvent.click(getByLabelText('ดึงราคาใหม่'));
+    expect(refreshPrices).toHaveBeenCalledTimes(1);
+    expect(await findByText(/^เช็กราคาแล้ว เวลา \d\d:\d\d/)).toBeTruthy();
+  });
   it('refreshes on open and every 15 minutes; the timer stops after leaving the page', () => {
     const { unmount } = render(<Portfolio />);
     expect(refreshPrices).toHaveBeenCalledTimes(1);

@@ -2,13 +2,13 @@ import { effect, signal } from '@preact/signals';
 import { route } from './router';
 
 export type ThemeId = 'wheat' | 'mist' | 'night' | 'lavender' | 'green' | 'animals';
-export type Animal = 'otter' | 'beaver' | 'owl' | 'squirrel';
+export type Animal = 'otter' | 'beaver' | 'owl' | 'squirrel' | 'tortoise';
 
 /** ธีม "สีตามสัตว์": --bg ของแต่ละตัว ต้องตรงกับ styles.css (มีเทสต์ตรวจ) */
-export const ANIMALS: Readonly<Record<Animal, string>> = { otter: '#F4F8F9', beaver: '#F4F7F5', owl: '#1E2538', squirrel: '#FDF6F0' };
+export const ANIMALS: Readonly<Record<Animal, string>> = { otter: '#F4F8F9', beaver: '#F4F7F5', owl: '#1E2538', squirrel: '#FDF6F0', tortoise: '#F0F8F7' };
 
 /** --sky ของแต่ละตัว: สีหัวหน้าจอ ใช้กับแถบสถานะของมือถือให้ต่อเป็นผืนเดียวกัน ต้องตรงกับ styles.css (มีเทสต์ตรวจ) */
-export const SKIES: Readonly<Record<Animal, string>> = { otter: '#D3EEF5', beaver: '#DDEBDD', owl: '#171D2E', squirrel: '#F9E2D2' };
+export const SKIES: Readonly<Record<Animal, string>> = { otter: '#D3EEF5', beaver: '#DDEBDD', owl: '#171D2E', squirrel: '#F9E2D2', tortoise: '#D2EFEA' };
 
 /** bg ต้องตรงกับ --bg ใน styles.css (มีเทสต์ตรวจ) — ใช้ตั้ง <meta name="theme-color"> */
 export const THEMES: ReadonlyArray<{ id: ThemeId; bg: string; surface: string; accent: string; swatch?: readonly string[] }> = [
@@ -30,11 +30,12 @@ export function loadTheme(): ThemeId {
   } catch { return 'wheat'; }
 }
 
-/** หน้าไหนเป็นของสัตว์ตัวไหน: นาก = หน้าแรกและหน้าทั่วไป, บีเวอร์ = รายการ, นกฮูก = หุ้น, กระรอก = ภาษี */
+/** หน้าไหนเป็นของสัตว์ตัวไหน: นาก = หน้าแรกและหน้าทั่วไป, บีเวอร์ = รายการ, นกฮูก = หุ้น, กระรอก = ภาษี, เต่า = เป้าหมาย */
 export function animalFor(path: string): Animal {
   if (path === '#/stocks/tax') return 'squirrel';
-  if (path === '#/summary' || path === '#/stocks' || path.startsWith('#/stocks/')) return 'owl';
-  if (path === '#/tx' || path === '#/categories' || path === '#/add' || path.startsWith('#/add?')) return 'beaver';
+  if (path === '#/goal' || path === '#/goal/edit') return 'tortoise';
+  if (path === '#/stocks' || path.startsWith('#/stocks/')) return 'owl';
+  if (path === '#/tx' || path === '#/categories' || path.startsWith('#/categories/') || path === '#/add' || path.startsWith('#/add?')) return 'beaver';
   return 'otter';
 }
 

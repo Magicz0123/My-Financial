@@ -1,10 +1,11 @@
+import type { GoalStatus } from '../core/goal';
 import { addDays, bkkDate } from '../core/time';
 import type { AppState, DateStr, Satang, Tx } from '../core/types';
 import { weekStatus, type WeekStatus } from '../core/week';
 import { t } from './strings';
 
-/** ท่าทางของสัตว์ในฉาก: cls = คลาสท่าทางใน scene.css, water = ระดับน้ำในเขื่อน 0–1, acorns = ลูกโอ๊กในโพรง 0–12 */
-export interface Mood { cls: string; text: string; water?: number; acorns?: number }
+/** ท่าทางของสัตว์ในฉาก: cls = คลาสท่าทางใน scene.css, water = ระดับน้ำในเขื่อน 0–1, acorns = ลูกโอ๊กในโพรง 0–12, walk = เต่าเดินมาแล้วกี่ % , computer = วาดคอมที่เส้นชัย */
+export interface Mood { cls: string; text: string; water?: number; acorns?: number; walk?: number; computer?: boolean }
 
 export const ACORNS = 12;
 const LOW_WATER = 0.15;
@@ -45,6 +46,18 @@ export function owlMood({ empty, incomplete, gain }: { empty: boolean; incomplet
   if (empty) return { cls: '', text: t('scOwlEmpty') };
   if (incomplete) return { cls: '', text: t('scOwlIncomplete') };
   return gain < 0 ? { cls: 'calm', text: t('scOwlDown') } : { cls: '', text: t('scOwlOk') };
+}
+
+export const PINS = [25, 50, 75];
+
+export function tortoiseMood({ goal, percent, reached }: Pick<GoalStatus, 'goal' | 'percent' | 'reached'>): Mood {
+  if (!goal) return { cls: '', text: t('scTortoiseNone'), walk: 0, computer: false };
+  const pin = PINS.filter((p) => percent >= p).pop();
+  return {
+    cls: reached ? 'up smile' : '', walk: percent,
+    text: reached ? t('scTortoiseDone') : pin ? t('scTortoisePin', pin) : t('scTortoiseWalk'),
+    computer: /คอม|โน้?ต ?บุ๊?ค|โน้?ต ?บุ๊?ก|computer|laptop|notebook|macbook|\bpc\b/i.test(goal.name),
+  };
 }
 
 /** นับเฉพาะประเภทที่ตั้งเพดานไว้ ส่วนที่เกินเพดานไม่ไปชดเชยประเภทอื่น */

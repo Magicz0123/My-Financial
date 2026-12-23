@@ -12,6 +12,8 @@ export interface Friend { id: string; name: string; accountHints?: string; remin
 export interface Bill { id: string; month: string /*YYYY-MM*/; name: string; estimate: Satang; dueDay: number; categoryId?: string; walletId?: string; paidTxId?: string; deleted?: boolean }
 export type PendingReason = 'savings15'|'extra_rest'|'leftover_week'|'leftover_month';
 export interface PendingTransfer { id: string; key: string; reason: PendingReason; toWalletId: string; fromWalletId?: string; amount: Satang; status: 'pending'|'done'|'cancelled'; txId?: string; createdAt: string }
-export interface Settings { startDate: DateStr; weeklyCeiling: Satang; expectedSalary: Satang; savingsWalletId: string; extraWalletId: string; deductionCaps?: Record<string, Satang> }
+/** เป้าหมายเงินเก็บ: monthly = ตั้งใจเก็บเดือนละ (0 = ยังไม่กำหนด) */
+export interface SavingsGoal { name: string; target: Satang; monthly: Satang }
+export interface Settings { startDate: DateStr; weeklyCeiling: Satang; expectedSalary: Satang; savingsWalletId: string; extraWalletId: string; deductionCaps?: Record<string, Satang>; savingsGoal?: SavingsGoal | string | null /* ชีตส่งกลับมาเป็นข้อความ JSON: อ่านผ่าน goalOf เท่านั้น */ }
 export interface AppState { settings: Settings; overrides: Record<string, Satang> /* 'W:2026-12-27' | 'M:2027-01' */;
   wallets: Wallet[]; categories: Category[]; txs: Tx[]; friends: Friend[]; bills: Bill[]; pending: PendingTransfer[] }
