@@ -19,14 +19,12 @@ vi.mock('../data/stocks', async (orig) => {
     discardInbox: vi.fn(async (id: string) => {
       store.stockInbox.value = store.stockInbox.value.map((x: InboxItem) => (x.id === id ? { ...x, status: 'discarded' } : x));
     }),
-    uploadSlips: vi.fn(),
     fetchDailyRate: vi.fn(async () => null),
     fetchDailyRates: vi.fn(async () => ({})),
   };
 });
 
 const confirmInbox = stocks.confirmInbox as unknown as ReturnType<typeof vi.fn>;
-const uploadSlips = stocks.uploadSlips as unknown as ReturnType<typeof vi.fn>;
 const fetchDailyRate = stocks.fetchDailyRate as unknown as ReturnType<typeof vi.fn>;
 const fetchDailyRates = stocks.fetchDailyRates as unknown as ReturnType<typeof vi.fn>;
 
@@ -41,10 +39,9 @@ const section = (n: number) => document.querySelectorAll('section[aria-label^="�
 const type = (el: HTMLElement, v: string) => fireEvent.input(el, { target: { value: v } });
 
 beforeEach(() => {
-  confirmInbox.mockClear(); uploadSlips.mockReset();
+  confirmInbox.mockClear();
   fetchDailyRate.mockReset(); fetchDailyRate.mockImplementation(async () => null);
   fetchDailyRates.mockReset(); fetchDailyRates.mockImplementation(async () => ({}));
-  stocks.slipUploadInfo.value = {};
   (stocks.discardInbox as any).mockClear();
   stockEvents.value = [];
   stockInbox.value = [];
@@ -61,12 +58,6 @@ beforeEach(() => {
 afterEach(() => cleanup());
 
 describe('StockInbox', () => {
-  it('shows the untrusted-AI note', () => {
-    stockInbox.value = [item('a', buy())];
-    const { getByText } = render(<StockInbox />);
-    getByText('ตรวจทุกช่องก่อนยืนยัน — AI อาจอ่านผิดได้');
-  });
-
   it('confirm all skips items with warnings', async () => {
     stockInbox.value = [item('a', buy()), item('b', buy({ orderRef: 'R2', symbol: 'NASDAQ:MSFT' }), ['bad_ref'])];
     const { getByText } = render(<StockInbox />);
@@ -172,19 +163,15 @@ describe('StockInbox', () => {
     getByText('ประมาณ'); getByText('ไม่มีค่าธรรมเนียม');
   });
 
-  it('upload error shows the Thai message and failed file names; received items still appear', async () => {
-    uploadSlips.mockImplementation(async () => {
-      stockInbox.value = [item('n1', buy({ orderRef: 'N1' }))];
-      throw new stocks.SlipUploadError('ระบบไม่ว่าง', [], ['a.jpg'], ['b.jpg', 'c.jpg']);
-    });
-    const { getByLabelText, findByText, getByText } = render(<StockInbox />);
-    const input = getByLabelText('เลือกรูปสลิป (เลือกได้หลายรูป)') as HTMLInputElement;
-    expect(input.multiple).toBe(true);
-    expect(input.accept).toBe('image/*');
-    fireEvent.change(input, { target: { files: [new File(['x'], 'a.jpg'), new File(['x'], 'b.jpg'), new File(['x'], 'c.jpg')] } });
-    await findByText('ระบบไม่ว่าง');
-    getByText('ไฟล์ที่ยังไม่สำเร็จ: b.jpg, c.jpg');
-    expect(document.querySelectorAll('section[aria-label^="สลิปที่"]').length).toBe(1);
+  it('can no longer upload a slip, and leftovers can be discarded together after a second tap', async () => {
+    stockInbox.value = [item('a', buy()), item('b', buy({ orderRef: 'R2' }))];
+    const { container, getByText, findByText } = render(<StockInbox />);
+    expect(container.querySelector('input[type="file"]')).toBeNull();
+    fireEvent.click(getByText('ทิ้งทั้งหมดที่เหลือ'));
+    expect(stocks.discardInbox).not.toHaveBeenCalled();
+    fireEvent.click(getByText('แตะอีกครั้งเพื่อทิ้ง 2 รายการ'));
+    expect(await findByText('ทิ้งแล้ว 2 รายการ')).toBeTruthy();
+    expect(stocks.discardInbox).toHaveBeenCalledTimes(2);
   });
 
   it('discard removes the item', async () => {
@@ -308,16 +295,13 @@ describe('StockInbox', () => {
     expect(queryByText(/ต้องตรวจเพิ่ม/)).toBeNull();
   });
 
-  it('shows the slip picture for the matching imageHash, larger on tap, with file name and order', async () => {
+  it('shows the slip picture for the matching imageHash, larger on tap', async () => {
     await saveSlipPreview({ hash: 'hpic', dataUrl: 'data:image/jpeg;base64,AAAA', createdAt: 'now' });
-    stocks.slipUploadInfo.value = { hpic: { name: 'IMG_0003.PNG', index: 3, total: 12 } };
     stockInbox.value = [{ ...item('pic', buy()), imageHash: 'hpic' }];
     render(<StockInbox />);
     const s = within(section(1));
     const img = (await s.findByAltText('สลิป')) as HTMLImageElement;
     expect(img.getAttribute('src')).toBe('data:image/jpeg;base64,AAAA');
-    s.getByText('สลิปที่ 3 จาก 12');
-    s.getByText('IMG_0003.PNG');
     fireEvent.click(img);
     const dlg = document.querySelector('[role="dialog"]') as HTMLElement;
     expect(within(dlg).getByAltText('สลิป').getAttribute('src')).toBe('data:image/jpeg;base64,AAAA');

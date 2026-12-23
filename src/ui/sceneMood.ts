@@ -1,5 +1,5 @@
 import { closedOf } from '../core/closeDay';
-import type { GoalStatus } from '../core/goal';
+import type { SavingsGoal } from '../core/types';
 import { addDays, bkkDate } from '../core/time';
 import type { AppState, DateStr, Satang, Tx } from '../core/types';
 import { weekStatus, type WeekStatus } from '../core/week';
@@ -59,7 +59,7 @@ export function budgetMood(w: Pick<WeekStatus, 'budget' | 'weekRemaining'>, over
 
 export const PINS = [25, 50, 75];
 
-export function tortoiseMood({ goal, percent, reached }: Pick<GoalStatus, 'goal' | 'percent' | 'reached'>): Mood {
+export function tortoiseMood({ goal, percent, reached }: { goal: Pick<SavingsGoal, 'name'> | null; percent: number; reached: boolean }): Mood {
   if (!goal) return { cls: '', text: t('scTortoiseNone'), walk: 0, computer: false };
   const pin = PINS.filter((p) => percent >= p).pop();
   return {

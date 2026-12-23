@@ -222,39 +222,6 @@ describe('stocks data layer', () => {
     await expect(S.discardLocal()).rejects.toThrow('unsynced data present');
   });
 
-  it('uploads in batches of at most 4 and retries busy and partial responses', async () => {
-    const resize = vi.fn(async (f: File) => ({ mime: 'image/jpeg', base64: 'b64-' + f.name }));
-    const sleep = vi.fn(async () => undefined);
-    const files = Array.from({ length: 9 }, (_, i) => new File(['x'], `f${i}.png`, { type: 'image/png' }));
-    let n = 0;
-    handler = (b) => {
-      if (b.action !== 'readSlips') return { ok: false, error: 'bad_request' };
-      n++;
-      if (n === 1) return { ok: false, error: 'busy' };
-      const items = b.images.map((im: any) => inbox('id-' + im.base64));
-      if (n === 2) return { ok: true, items: items.slice(0, 1), partial: true };
-      return { ok: true, items };
-    };
-    const out = await K.uploadSlips(files, { resize, sleep });
-    const reads = calls.filter((c) => c.action === 'readSlips');
-    expect(reads.every((c) => c.images.length <= 4)).toBe(true);
-    expect(reads.map((c) => c.images.length)).toEqual([4, 4, 3, 4, 1]);
-    expect(out.map((x) => x.id)).toEqual(files.map((f) => 'id-b64-' + f.name));
-    expect(sleep).toHaveBeenCalled();
-    expect(S.stockInbox.value).toHaveLength(9);
-    expect(S.outboxCount.value).toBe(0); // server-written rows are not queued again
-  });
-
-  it('upload gives up after 3 busy attempts and surfaces ai_not_configured in Thai', async () => {
-    const resize = async (f: File) => ({ mime: 'image/jpeg', base64: f.name });
-    const sleep = async () => undefined;
-    handler = () => ({ ok: false, error: 'busy' });
-    await expect(K.uploadSlips([new File(['x'], 'a.jpg')], { resize, sleep })).rejects.toThrow(/[ก-๙]/);
-    expect(calls.filter((c) => c.action === 'readSlips')).toHaveLength(3);
-    handler = () => ({ ok: false, error: 'ai_not_configured' });
-    await expect(K.uploadSlips([new File(['x'], 'a.jpg')], { resize, sleep })).rejects.toThrow(/Gemini/);
-  });
-
   it('refreshPrices keeps the last good price when the new value is null, and persists across reload', async () => {
     await K.saveStockEvent(ev({ id: 'f1', kind: 'fx_buy', usd: '100', thb: '3500', rate: '35' }));
     await K.saveStockEvent(ev({ id: 'b1', kind: 'buy', market: 'US', symbol: 'NASDAQ:AAPL', shares: '1', amount: '50', date: '2026-12-18' }));
@@ -392,23 +359,6 @@ describe('stocks data layer', () => {
     expect(S.stockEvents.value.some((x) => x.id === 'se-k4')).toBe(false);
   });
 
-  it('uploadSlips: too-big files fail with a Thai message and the error reports which files succeeded', async () => {
-    const big = 'x'.repeat(6 * 1024 * 1024 + 1);
-    const resize = async (f: File) => ({ mime: 'image/jpeg', base64: f.name === 'big.jpg' ? big : f.name });
-    handler = (b) => ({ ok: true, items: b.images.map((im: any) => inbox('id-' + im.base64)) });
-    const files = [new File(['x'], 'a.jpg'), new File(['x'], 'big.jpg'), new File(['x'], 'c.jpg')];
-    const err: any = await K.uploadSlips(files, { resize, sleep: async () => undefined }).catch((e) => e);
-    expect(err).toBeInstanceOf(K.SlipUploadError);
-    expect(err.message).toMatch(/ไฟล์ใหญ่เกินไป/);
-    expect(err.failed).toEqual(['big.jpg']);
-    expect(err.succeeded).toEqual(['a.jpg', 'c.jpg']);
-    expect(err.items.map((x: InboxItem) => x.id)).toEqual(['id-a.jpg', 'id-c.jpg']);
-    // server bad_request for a batch is reported the same way
-    handler = () => ({ ok: false, error: 'bad_request' });
-    const err2: any = await K.uploadSlips([new File(['x'], 'd.jpg')], { resize, sleep: async () => undefined }).catch((e) => e);
-    expect(err2.message).toMatch(/ไฟล์ใหญ่เกินไป/);
-    expect(err2.failed).toEqual(['d.jpg']);
-  });
 });
 
 describe('IndexedDB upgrade blocking', () => {
@@ -501,45 +451,6 @@ describe('live fix: slip previews', () => {
   const b64 = (s: string) => btoa(s);
   /** อิสระจากโค้ดแอพ: SHA-256 ของข้อความ ASCII เดิม (= ไบต์ที่ backend ถอดจาก base64) */
   const hex = async (s: string) => Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s))), (b) => b.toString(16).padStart(2, '0')).join('');
-
-  it('saves a local-only preview keyed by the SHA-256 of the exact bytes sent (= backend imageHash)', async () => {
-    const resize = async (f: File) => ({ mime: 'image/jpeg', base64: b64('bytes-' + f.name) });
-    const preview = vi.fn(async (f: File) => 'data:image/jpeg;base64,' + b64('small-' + f.name));
-    handler = (b) => ({ ok: true, items: b.images.map((im: any, i: number) => inbox('p' + i + im.base64)) });
-    const files = [new File(['x'], 'one.jpg'), new File(['y'], 'two.jpg')];
-    await K.uploadSlips(files, { resize, preview, sleep: async () => undefined });
-    const h1 = await hex('bytes-one.jpg'), h2 = await hex('bytes-two.jpg');
-    expect((await S.getSlipPreview(h1))?.dataUrl).toBe('data:image/jpeg;base64,' + b64('small-one.jpg'));
-    expect((await S.getSlipPreview(h2))?.dataUrl).toBe('data:image/jpeg;base64,' + b64('small-two.jpg'));
-    expect(K.slipUploadInfo.value[h2]).toEqual({ name: 'two.jpg', index: 2, total: 2 });
-    expect(S.outboxCount.value).toBe(0); // previews are never queued for sync
-    const raw = await openDB('fin');
-    expect(raw.version).toBe(3);
-    expect(raw.objectStoreNames.contains('slip_previews')).toBe(true);
-    raw.close();
-  });
-
-  it('slipHash matches the backend hexSha256_ of the decoded bytes (sha256 of "a")', async () => {
-    expect(await K.slipHash(btoa('a'))).toBe('ca978112ca1bbdcafac231b39a23dc4da786eff8147c4e72b9807785afee48bb');
-    const bin = String.fromCharCode(0, 255, 128, 10);
-    expect(await K.slipHash(btoa(bin))).toBe(Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', new Uint8Array([0, 255, 128, 10]))), (b) => b.toString(16).padStart(2, '0')).join(''));
-  });
-
-  it('a failing preview generator does not break the upload', async () => {
-    const resize = async (f: File) => ({ mime: 'image/jpeg', base64: b64(f.name) });
-    handler = (b) => ({ ok: true, items: b.images.map((im: any) => inbox('q' + im.base64)) });
-    const out = await K.uploadSlips([new File(['x'], 'a.jpg')], { resize, preview: async () => { throw new Error('nope'); }, sleep: async () => undefined });
-    expect(out).toHaveLength(1);
-    expect(await S.getSlipPreview(await hex('a.jpg'))).toBeUndefined();
-  });
-
-  it('makePreview never stores the original-file fallback when it is over 1.5 MB', async () => {
-    // jsdom ถอดรูปไม่ได้ (ไม่มี createImageBitmap) → ใช้รูปที่ส่งไปเป็นรูปย่อ เฉพาะเมื่อไม่ใหญ่เกิน
-    const f = new File(['x'], 'a.heic', { type: 'image/heic' });
-    const small = 'A'.repeat(1.5 * 1024 * 1024);
-    expect(await K.makePreview(f, { mime: 'image/heic', base64: small })).toBe('data:image/heic;base64,' + small);
-    expect(await K.makePreview(f, { mime: 'image/heic', base64: small + 'AAAA' })).toBeNull();
-  });
 
   it('confirming or discarding an inbox item deletes its preview (not one still shared with another review row)', async () => {
     await withWallets();

@@ -46,7 +46,7 @@ describe('bottom tab bar (animals theme)', () => {
     navigate(path);
     expect(bar(render(<App />).container)).toBeNull();
   });
-  it.each([['#/stocks/gain', '#/stocks'], ['#/stocks/history', '#/stocks'], ['#/stocks/hold/US/AAPL', '#/stocks'], ['#/goal/edit', '#/goal'], ['#/settings/budget', undefined]])('%s keeps %s marked', (path, tab) => {
+  it.each([['#/stocks/gain', '#/stocks'], ['#/stocks/history', '#/stocks'], ['#/stocks/hold/US/AAPL', '#/stocks'], ['#/goal/new', '#/goal'], ['#/settings/budget', undefined]])('%s keeps %s marked', (path, tab) => {
     applyTheme('animals');
     navigate(path);
     const { container } = render(<App />);

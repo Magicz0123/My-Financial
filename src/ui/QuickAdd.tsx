@@ -5,6 +5,7 @@ import { bkkDate } from '../core/time';
 import { usualWalletId } from '../core/wallets';
 import { budgetWeek } from '../core/catBudget';
 import type { AppState, Category, Satang, Split, Tx } from '../core/types';
+import { DIVIDEND_TX } from '../data/dividends';
 import { newId, save, saveTx, state } from '../data/store';
 import { flash } from './flash';
 import { leftText } from './Budget';
@@ -52,7 +53,7 @@ export function QuickAdd() {
   const [tab, setTab] = useState<Tab>(() => (topupTo ? 'transfer' : tabOf(orig)));
   const [modeState, setMode] = useState<Mode>(() => modeOf(orig));
   const busyRef = useRef(false);
-  const [amountText, setAmountText] = useState(() => (orig ? bahtText(orig.amount) : ''));
+  const [amountText, setAmountText] = useState(() => (orig ? bahtText(orig.amount) : /^[1-9]\d{0,12}$/.test(query.get('amount') ?? '') ? bahtText(Number(query.get('amount'))) : ''));
   const [date, setDate] = useState(() => orig?.date ?? bkkDate(new Date()));
   const [walletPick, setWalletPick] = useState<string | null>(orig?.walletId ?? null);
   const [toWallet, setToWallet] = useState<string | null>(orig?.toWalletId ?? topupTo);
@@ -136,7 +137,7 @@ export function QuickAdd() {
     try {
       // แก้ไข: เขียนทับแถวเดิมด้วย id เดิม (ไม่สร้างรายการที่สอง) และคงชื่อร้านเดิม (โน้ตตามช่องโน้ต)
       await saveTx({
-        ...tx, id: orig?.id ?? newId(), createdAt: orig?.createdAt ?? new Date().toISOString(),
+        ...tx, id: orig?.id ?? (tx.kind === 'transfer' && topupTo && query.get('div') ? DIVIDEND_TX : '') + newId(), createdAt: orig?.createdAt ?? new Date().toISOString(),
         ...(orig?.merchant ? { merchant: orig.merchant } : {}), ...(noteText.trim() ? { note: noteText.trim() } : {}),
       });
       const c = s!.categories.find((x) => x.id === tx.categoryId), r = c && budgetFor(c);

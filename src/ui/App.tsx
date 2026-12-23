@@ -63,7 +63,7 @@ function Page() {
   }
   if (route.value === '#/budget' || route.value.startsWith('#/budget/')) return <Budget />;
   if (route.value === '#/close' || route.value.startsWith('#/close/')) return <CloseDay />;
-  if (route.value === '#/goal' || route.value === '#/goal/edit') return <Goal />;
+  if (route.value === '#/goal' || route.value.startsWith('#/goal/')) return <Goal />;
   if (route.value === '#/summary') return <Summary />;
   return (
     <main class="page">

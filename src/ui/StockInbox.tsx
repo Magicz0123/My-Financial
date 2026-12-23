@@ -1,6 +1,6 @@
 import { cmpText } from '../core/time';
 import { useEffect, useRef, useState } from 'preact/hooks';
-import { confirmInbox, discardInbox, isDuplicate, slipUploadInfo, SlipUploadError, uploadSlips } from '../data/stocks';
+import { confirmInbox, discardInbox, isDuplicate } from '../data/stocks';
 import type { Wallet } from '../core/types';
 import { getSlipPreview, state, stockInbox } from '../data/store';
 import type { InboxItem, StockEvent } from '../stocks/types';
@@ -70,7 +70,6 @@ function SlipPicture({ hash }: { hash: string }) {
   }, [hash]);
   useEffect(() => { if (open) closeRef.current?.focus(); }, [open]);
   const close = () => { setOpen(false); thumbRef.current?.focus(); };
-  const info = slipUploadInfo.value[hash];
   return (
     <div class="si-slip">
       {src && (
@@ -79,7 +78,6 @@ function SlipPicture({ hash }: { hash: string }) {
         </button>
       )}
       {src === null && <p class="muted small">{t('siSlipNoPreview')}</p>}
-      {info && <p class="muted small"><span>{t('siSlipOrder', info.index, info.total)}</span> · <span>{info.name}</span></p>}
       {open && src && (
         <div class="si-slip-overlay" role="dialog" aria-modal="true" aria-label={t('siSlipDialog')}
           onKeyDown={(e) => { if (e.key === 'Escape') close(); }}>
@@ -96,10 +94,9 @@ export function StockInbox() {
   const [forms, setForms] = useState<Record<string, Form>>({});
   const [notDup, setNotDup] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
-  const [progress, setProgress] = useState('');
+  const [sure, setSure] = useState(false);
   const [info, setInfo] = useState('');
   const [error, setError] = useState('');
-  const [failedFiles, setFailedFiles] = useState<string[]>([]);
   const busyRef = useRef(false);
 
   const formOf = (it: InboxItem): Form => forms[it.id] ?? initialForm(it);
@@ -156,25 +153,14 @@ export function StockInbox() {
     setInfo(t('siConfirmAllDone', done, skipped, failed));
   }, t('siErrConfirm'));
 
-  async function onFiles(e: Event) {
-    const input = e.currentTarget as HTMLInputElement;
-    const files = Array.from(input.files ?? []);
-    input.value = '';
-    if (files.length === 0 || busyRef.current) return;
-    busyRef.current = true; setBusy(true); setError(''); setInfo(''); setFailedFiles([]);
-    setProgress(t('siReading', files.length));
-    try {
-      const got = await uploadSlips(files);
-      setInfo(t('siUploaded', got.length));
-    } catch (err) {
-      if (err instanceof SlipUploadError) {
-        setError(err.message);
-        setFailedFiles(err.failed);
-      } else {
-        setError(err instanceof Error && /[ก-๙]/.test(err.message) ? err.message : t('skSlipsFailed'));
-      }
-    } finally { busyRef.current = false; setBusy(false); setProgress(''); }
-  }
+  const discardAll = () => {
+    if (!sure) { setSure(true); return; }
+    return guarded(async () => {
+      const n = items.length;
+      for (const it of items) await discardInbox(it.id);
+      setSure(false); setInfo(t('siDiscardedAll', n));
+    }, t('siErrDiscard'));
+  };
 
   return (
     <main class="page">
@@ -182,20 +168,16 @@ export function StockInbox() {
         <h1 class="title">{t('siTitle')}</h1>
         <a class="btn-quiet" href="#/" aria-label={t('qaClose')}>✕</a>
       </div>
-      <p class="si-note">{t('siNote')}</p>
+      <p class="si-note">{t('siLeftover')}</p>
 
-      <label class="field si-upload">{t('siPick')}
-        <input type="file" multiple accept="image/*" disabled={busy} onChange={onFiles} />
-      </label>
-      {progress && <p class="muted" role="status">{progress}</p>}
       {info && <p class="muted" role="status">{info}</p>}
       {error && <p class="error" role="alert">{error}</p>}
-      {failedFiles.length > 0 && <p class="muted small">{t('siFailedFiles', failedFiles.join(', '))}</p>}
 
       {items.length === 0 && <p class="muted">{t('siEmpty')}</p>}
       {items.length > 0 && (
         <button type="button" class="btn" disabled={busy} onClick={confirmAll}>{t('siConfirmAll')}</button>
       )}
+      {items.length > 0 && <button type="button" class="btn-quiet wide" disabled={busy} onClick={discardAll}>{sure ? t('siDiscardAllSure', items.length) : t('siDiscardAll')}</button>}
 
       <div class="rows">
         {items.map((it, i) => {
