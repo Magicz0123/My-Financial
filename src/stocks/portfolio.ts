@@ -39,6 +39,8 @@ export interface PortfolioRow {
   /** Average cost per share (as Dime shows it), in both views. */
   avgCostNative: Q;
   lastPrice?: Dec; priceAt?: string; valueThb?: Q; gainThb?: Q; pct?: Q; incomplete?: boolean;
+  /** gainThb split: price part and FX part (TH: all price). */
+  fromPriceThb?: Q; fromFxThb?: Q;
   /** FIFO view only: lots still held, and lots fully sold. */
   lots?: LotRow[]; soldLots?: LotRow[];
 }
@@ -121,8 +123,10 @@ export function portfolioSummary(
     acc.v = add(acc.v, valueThb); acc.c = add(acc.c, hCostThb);
     if (h.market === 'US') {
       const fx = sub(mul(hCostNative, rate!), hCostThb); // same USD cost, now vs in baht at cost
-      fromFx = add(fromFx, fx); fromPrice = add(fromPrice, sub(gain, fx));
-    } else fromPrice = add(fromPrice, gain);
+      row.fromFxThb = fx;
+    } else row.fromFxThb = ZERO;
+    row.fromPriceThb = sub(gain, row.fromFxThb);
+    fromFx = add(fromFx, row.fromFxThb); fromPrice = add(fromPrice, row.fromPriceThb);
   }
 
   // USD cash: lots valued at the current rate against their FIFO THB cost.

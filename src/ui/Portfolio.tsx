@@ -1,3 +1,4 @@
+import type { ComponentChildren } from 'preact';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { bkkDate } from '../core/time';
 import { costMethod, dailyRate, ledger, portfolio, prices, pricesError, refreshPrices, setCostMethod, setManualPrice, stockEvents, usdThbEffective } from '../data/stocks';
@@ -9,12 +10,22 @@ import { tradeView } from '../stocks/tradeView';
 import { portfolioXirr, xirrEndValue, type XirrResult } from '../stocks/xirr';
 import type { Q, StockEvent } from '../stocks/types';
 import { AnimalScene } from './AnimalScene';
+import { Icon, type IconName } from './Icon';
+import { route } from './router';
 import { owlMood } from './sceneMood';
+import { Kv, SubHead, useSubPageScroll } from './SubPage';
 import { strings, t } from './strings';
 import { label, NUM } from './stockForm';
 import { baht, exact, num, priceAtLabel, signedBaht, signedPct, thaiShort } from './stockFmt';
+import { theme } from './theme';
 
 export const REFRESH_MS = 15 * 60 * 1000;
+
+const HOME = '#/stocks';
+const HOLD = '#/stocks/hold/';
+const holdHref = (r: PortfolioRow) => `${HOLD}${r.market}/${encodeURIComponent(r.symbol)}`;
+/** สีช่วยอ่านเท่านั้น เครื่องหมาย +/− อยู่ในข้อความเสมอ */
+const tone = (a: Q | undefined) => (!a || isZero(a) ? '' : a.n < 0n ? 'is-down' : 'is-up');
 
 let figSeq = 0;
 /** ตัวเลขที่แตะแล้วเห็นค่าเต็ม: ปุ่ม aria-expanded/aria-controls ชี้ไปที่ข้อความค่าเต็ม (role=status) */
@@ -106,34 +117,27 @@ function LotItem({ lot, us, cur, sold }: { lot: LotRow; us: boolean; cur: string
   );
 }
 
-/** มุม FIFO: ปุ่มกาง lot ที่เหลือ + หัวข้อพับ "lot ที่ขายหมดแล้ว (n)" */
+/** มุม FIFO: lot ที่เหลือ + หัวข้อพับ "lot ที่ขายหมดแล้ว (n)" */
 function Lots({ row, cur }: { row: PortfolioRow; cur: string }) {
-  const [open, setOpen] = useState(false);
   const lots = row.lots ?? [], sold = row.soldLots ?? [];
-  const id = `pf-lots-${row.market}-${row.symbol}`;
   const us = row.market === 'US';
   return (
-    <>
-      <button type="button" class="btn-quiet" aria-expanded={open} aria-controls={id} onClick={() => setOpen((v) => !v)}>
-        {open ? t('pfLotsHide') : t('pfLotsShow', lots.length)}
-      </button>
-      <div id={id} data-testid={`pf-lots-${row.symbol}`}>
-        {open && (
-          <>
-            <ul class="rows">{lots.map((l) => <LotItem key={l.lotId} lot={l} us={us} cur={cur} />)}</ul>
-            {sold.length > 0 && (
-              <details class="pf-lots-sold">
-                <summary>{t('pfLotsSold', sold.length)}</summary>
-                <ul class="rows">{sold.map((l) => <LotItem key={l.lotId} lot={l} us={us} cur={cur} sold />)}</ul>
-              </details>
-            )}
-          </>
-        )}
-      </div>
-    </>
+    <section class="panel" data-testid={`pf-lots-${row.symbol}`}>
+      <h2 class="section-title">{t('pfLotsTitle')}</h2>
+      <ul class="rows">{lots.map((l) => <LotItem key={l.lotId} lot={l} us={us} cur={cur} />)}</ul>
+      {sold.length > 0 && (
+        <details class="pf-lots-sold">
+          <summary>{t('pfLotsSold', sold.length)}</summary>
+          <ul class="rows">{sold.map((l) => <LotItem key={l.lotId} lot={l} us={us} cur={cur} sold />)}</ul>
+        </details>
+      )}
+    </section>
   );
 }
 
+const curOf = (r: PortfolioRow) => (r.market === 'US' ? 'USD' : 'บาท');
+
+/** หน้าหุ้นหนึ่งตัว: มูลค่า ตัวเลขไว้เทียบกับ Dime ราคา กรอกราคาเอง และ lot */
 function Holding({ row, now }: { row: PortfolioRow; now: Date }) {
   const [editing, setEditing] = useState(false);
   const [text, setText] = useState('');
@@ -141,56 +145,83 @@ function Holding({ row, now }: { row: PortfolioRow; now: Date }) {
   const p = prices.value[row.symbol];
   const needsManual = !p || isPriceStale(p.at, now);
   const us = row.market === 'US';
-  const thManual = row.market === 'TH' && needsManual; // หุ้นไทยดึงราคาเองไม่ได้: ช่องกรอกขึ้นเลย
-  const cur = us ? 'USD' : 'บาท';
+  const thManual = !us && needsManual; // หุ้นไทยดึงราคาเองไม่ได้: ช่องกรอกขึ้นเลย
+  const cur = curOf(row);
   const save = () => {
     if (!setManualPrice(row.symbol, text)) { setErr(t('pfManualBad')); return; }
     setErr(''); setEditing(false); setText('');
   };
   const usd = us && p ? (() => { try { return mul(row.shares, q(p.price)); } catch { return null; } })() : null;
   return (
-    <li class="pf-row" data-testid={`pf-row-${row.symbol}`}>
-      <div class="pf-row-head">
-        <strong>{row.symbol}</strong> <span class="badge">{row.market}</span>
-        {(row.incomplete || row.valueThb === undefined) && <span class="badge badge-warn">{t('pfIncomplete')}</span>}
-      </div>
-      <p class="small muted pf-line" data-testid={`pf-dime-${row.symbol}`}>
-        <span>
-          {t('pfDimeCheckLead')} {t('pfDimeShares')} <Fig a={row.shares} text={num(row.shares, 4)} /> {t('pfSharesUnit')}
-          {' · '}{t('pfDimeAvg')} <Fig a={row.avgCostNative} text={`${num(row.avgCostNative)} ${cur}`} />{t('pfPerShare')}
-        </span>
-      </p>
-      {p ? (
-        <p class="small muted pf-line">
-          <span title={p.price}>{t('pfLastPrice', `${num(q(p.price))} ${cur}`)}</span>
-          <span>{priceAtLabel(p.at, now)}{p.source === 'manual' && ` ${t('pfManualTag')}`}</span>
-        </p>
-      ) : <p class="small muted">{t('pfNoPrice')}</p>}
-      {row.valueThb !== undefined && (
-        <p class="pf-line">
-          <span>{t('pfValue', '')}<Fig a={row.valueThb} text={baht(row.valueThb)} />{usd && <span class="small muted"> ≈ ${num(usd)}</span>}</span>
-          {row.gainThb !== undefined && <span><Fig a={row.gainThb} text={signedBaht(row.gainThb)} /> <span>{signedPct(row.pct)}</span></span>}
-        </p>
-      )}
-      {p && needsManual && <p class="small" style={{ color: 'var(--warn)' }}>{t('pfPriceStale')}</p>}
-      {thManual && <p class="small muted">{t('pfThManualNote')}</p>}
-      {row.lots && <Lots row={row} cur={cur} />}
-      {needsManual && !thManual && !editing && <button type="button" class="btn-quiet" onClick={() => setEditing(true)}>{t('pfManualPrice')}</button>}
-      {(editing || thManual) && (
-        <div class="fieldwrap">
-          <label class="field">{t('pfManualLabel', row.symbol)}
-            <input type="text" inputMode="decimal" autoComplete="off" value={text} aria-invalid={err ? 'true' : undefined}
-              onInput={(e) => setText((e.currentTarget as HTMLInputElement).value)} />
-          </label>
-          {err && <span class="error small" role="alert">{err}</span>}
-          <div class="qa-chips">
-            <button type="button" class="btn" onClick={save}>{t('pfManualSave')}</button>
-            {!thManual && <button type="button" class="btn-quiet" onClick={() => { setEditing(false); setErr(''); }}>{t('pfManualCancel')}</button>}
-          </div>
+    <div data-testid={`pf-hold-${row.symbol}`}>
+      <section class="panel">
+        <div class="sum">
+          <p class="muted">{t('pfValueLabel')} <span class="badge">{row.market}</span>{(row.incomplete || row.valueThb === undefined) && <> <span class="badge badge-warn">{t('pfIncomplete')}</span></>}</p>
+          <p class="sum-num">{row.valueThb ? <Fig a={row.valueThb} text={baht(row.valueThb)} /> : '—'}</p>
+          {row.gainThb !== undefined && <p class={`sum-gain ${tone(row.gainThb)}`}><Fig a={row.gainThb} text={signedBaht(row.gainThb)} /> <span>{signedPct(row.pct)}</span></p>}
+          {row.valueThb && usd && <p class="small muted">≈ ${num(usd)}</p>}
         </div>
+        {p ? <Kv k={t('pfLastPriceLabel')}>{num(q(p.price))} {cur}<br /><span class="small muted">{priceAtLabel(p.at, now)}{p.source === 'manual' && ` ${t('pfManualTag')}`}</span></Kv> : <p class="muted">{t('pfNoPrice')}</p>}
+        {p && needsManual && <p class="small" style={{ color: 'var(--warn)' }}>{t('pfPriceStale')}</p>}
+        {us && row.fromPriceThb && row.fromFxThb && (
+          <>
+            <Kv k={t('pfFromPrice')}><Fig a={row.fromPriceThb} text={signedBaht(row.fromPriceThb)} class={tone(row.fromPriceThb)} /></Kv>
+            <Kv k={t('pfFromFx')}><Fig a={row.fromFxThb} text={signedBaht(row.fromFxThb)} class={tone(row.fromFxThb)} /></Kv>
+          </>
+        )}
+      </section>
+
+      {(needsManual || !us) && (
+        <section class="panel">
+          {thManual && <p class="small muted">{t('pfThManualNote')}</p>}
+          {!thManual && !editing ? <button type="button" class="btn-quiet" onClick={() => setEditing(true)}>{t('pfManualPrice')}</button> : (
+            <div class="fieldwrap">
+              <label class="field">{t('pfManualLabel', row.symbol)}
+                <input type="text" inputMode="decimal" autoComplete="off" value={text} aria-invalid={err ? 'true' : undefined}
+                  onInput={(e) => setText((e.currentTarget as HTMLInputElement).value)} />
+              </label>
+              {err && <span class="error small" role="alert">{err}</span>}
+              <div class="qa-chips">
+                <button type="button" class="btn" onClick={save}>{t('pfManualSave')}</button>
+                {!thManual && <button type="button" class="btn-quiet" onClick={() => { setEditing(false); setErr(''); }}>{t('pfManualCancel')}</button>}
+              </div>
+            </div>
+          )}
+        </section>
       )}
+
+      <section class="panel" data-testid={`pf-dime-${row.symbol}`}>
+        <h2 class="section-title">{t('pfDimeCheckLead')}</h2>
+        <Kv k={t('pfDimeShares')}><Fig a={row.shares} text={num(row.shares, 4)} /> {t('pfSharesUnit')}</Kv>
+        <Kv k={t('pfDimeAvg')}><Fig a={row.avgCostNative} text={`${num(row.avgCostNative)} ${cur}`} />{t('pfPerShare')}</Kv>
+      </section>
+
+      {row.lots && <Lots row={row} cur={cur} />}
+    </div>
+  );
+}
+
+/** หน้าแรก: หุ้นหนึ่งตัวต่อหนึ่งแถว แตะเพื่อดูรายละเอียด */
+function HoldingRow({ row, now }: { row: PortfolioRow; now: Date }) {
+  const p = prices.value[row.symbol];
+  return (
+    <li>
+      <a href={holdHref(row)} data-testid={`pf-row-${row.symbol}`}>
+        <span class="list-main">{row.symbol}
+          <small>{t('pfSharesCount', num(row.shares, 4))}{p && isPriceStale(p.at, now) && ` · ${t('pfPriceOld')}`}</small>
+          {(row.incomplete || row.valueThb === undefined) && <span class="badge badge-warn">{t('pfIncomplete')}</span>}
+        </span>
+        <span class="list-amt">{row.valueThb ? baht(row.valueThb) : p ? '—' : t('pfNoPrice')}
+          {row.gainThb && <small class={tone(row.gainThb)}>{signedBaht(row.gainThb)} ({signedPct(row.pct)})</small>}
+        </span>
+        <Icon name="right" />
+      </a>
     </li>
   );
+}
+
+function Tile({ href, icon, text }: { href: string; icon: IconName; text: string }) {
+  return <a href={href}><span class="dot" aria-hidden="true"><Icon name={icon} /></span>{text}</a>;
 }
 
 function detailOf(e: StockEvent): string {
@@ -282,12 +313,55 @@ function History() {
   );
 }
 
+/** ที่มากำไร: ทุกบรรทัดบวกกันได้เท่ากับกำไรที่แท้จริง */
+function Gains({ now }: { now: Date }) {
+  const p = portfolio.value;
+  const tot = p.total;
+  const fx = usdThbEffective.value;
+  const nowRate = fx ? posRate(fx.now) : null; // เรทปัจจุบัน หรือเรทปิดล่าสุดแทน
+  const xirr = portfolioXirr(stockEvents.value, ledger.value, dailyRate, xirrEndValue(ledger.value, p.rows, nowRate, !!fx?.estimated), bkkDate(now));
+  const line = (a: Q) => <Fig a={a} text={signedBaht(a)} class={tone(a)} />;
+  return (
+    <>
+      <section class="panel" data-testid="pf-sources">
+        <p class="kv" data-testid="pf-unrealized"><span>{t('pfUnrealized')}</span><span>{line(tot.unrealizedThb)}</span></p>
+        <p class="kv kv-sub" data-testid="pf-fromPrice"><span>{t('pfFromPrice')}</span><span>{line(tot.fromPriceThb)}</span></p>
+        <p class="kv kv-sub" data-testid="pf-fromFx"><span>{t('pfFromFx')}</span><span>{line(tot.fromFxThb)}</span></p>
+        <p class="kv" data-testid="pf-realized"><span>{t('pfRealized')}</span><span>{line(tot.realizedThb)}</span></p>
+        {!isZero(tot.realizedFromFxThb) && <p class="small muted kv-sub">{t('pfRealizedSplit', signedBaht(tot.realizedFromPriceThb), signedBaht(tot.realizedFromFxThb))}</p>}
+        <Kv k={t('pfDividends')}>{line(tot.dividendsNetThb)}</Kv>
+        <Kv k={t('pfFxRealized')}>{line(tot.fxRealizedThb)}</Kv>
+        <p class="kv kv-total" data-testid="pf-sum"><span>{t('pfTrueProfit')}{tot.incomplete && <> <span class="badge badge-warn">{t('pfIncomplete')}</span></>}</span><span>{line(tot.gainThb)}</span></p>
+        <p class="small muted">{t('pfExactHint')}</p>
+      </section>
+      <section class="panel">
+        <h2 class="section-title">{t('pfMethodLabel')}</h2>
+        <MethodSwitch />
+        <p class="small muted">{methodNote(tot.method)}</p>
+      </section>
+      <section class="panel"><XirrLine x={xirr} /></section>
+      <section class="panel">
+        <h2 class="section-title">{t('pfPartsTitle')}</h2>
+        <ul class="rows">
+          <PartCard name={t('pfPartTh')} p={p.th} />
+          <PartCard name={t('pfPartUs')} p={p.us} />
+          <PartCard name={t('pfPartUsd')} p={p.usdCash} extra={t('pfUsdBalance', num(usdLeftNow()))} />
+        </ul>
+      </section>
+    </>
+  );
+}
+
+const usdLeftNow = (): Q => ledger.value.usdLots.reduce((a, l) => add(a, l.usdLeft), q(0));
+
+/** #/stocks = หน้าแรกแบบสั้น; #/stocks/gain, #/stocks/history, #/stocks/hold/:ตลาด/:ชื่อหุ้น = หน้าย่อย */
 export function Portfolio() {
-  const [tab, setTab] = useState<'pf' | 'hist'>('pf');
+  const path = route.value;
   const [busy, setBusy] = useState(false);
   const busyRef = useRef(false);
+  useSubPageScroll(path, HOME);
 
-  // ดึงราคาตอนเปิด และทุก 15 นาทีระหว่างหน้านี้เปิดอยู่ (เลิกจับเวลาเมื่อออกจากหน้า)
+  // ดึงราคาตอนเปิด และทุก 15 นาทีระหว่างหน้านี้ (รวมหน้าย่อย) เปิดอยู่ เลิกจับเวลาเมื่อออกจากหน้า
   useEffect(() => {
     void refreshPrices();
     const id = setInterval(() => { void refreshPrices(); }, REFRESH_MS);
@@ -302,9 +376,22 @@ export function Portfolio() {
 
   const now = new Date();
   const p = portfolio.value;
+  const sub = (title: string, body: ComponentChildren) => (
+    <main class="page">
+      <SubHead title={title} back={HOME} backLabel={t('pfFormBack')} />
+      {body}
+    </main>
+  );
+  if (path === '#/stocks/gain') return sub(t('pfGainTitle'), <Gains now={now} />);
+  if (path === '#/stocks/history') return sub(t('pfTabHistory'), <><MethodSwitch /><History /></>);
+  if (path.startsWith(HOLD)) {
+    const row = p.rows.find((r) => holdHref(r) === path);
+    return sub(row?.symbol ?? t('pfTitle'), row ? <Holding key={path} row={row} now={now} /> : <p class="muted">{t('pfNotHeld')}</p>);
+  }
+
   const tot = p.total;
   const events = stockEvents.value;
-  const usdLeft = ledger.value.usdLots.reduce((a, l) => add(a, l.usdLeft), q(0));
+  const usdLeft = usdLeftNow();
   const fx = usdThbEffective.value;
   const holdsUsd = p.rows.some((r) => r.market === 'US') || !isZero(usdLeft);
   const noRate = fx === null && holdsUsd;
@@ -312,9 +399,7 @@ export function Portfolio() {
   const missingPrice = [...p.stale, ...(noRate ? ['USD/THB'] : [])];
   const incomplete = tot.incomplete || missingPrice.length > 0 || p.incompleteCost.length > 0;
   const warns = ledger.value.warnings;
-  const nowRate = fx ? posRate(fx.now) : null; // เรทปัจจุบัน หรือเรทปิดล่าสุดแทน
-  const xirr = portfolioXirr(events, ledger.value, dailyRate, xirrEndValue(ledger.value, p.rows, nowRate, !!fx?.estimated), bkkDate(now));
-  const staleHeld = p.rows.some((r) => { const pp = prices.value[r.symbol]; return !!pp && isPriceStale(pp.at, now); });
+  const staleHeld = p.rows.filter((r) => { const pp = prices.value[r.symbol]; return !!pp && isPriceStale(pp.at, now); });
 
   return (
     <main class="page">
@@ -323,98 +408,82 @@ export function Portfolio() {
         <a class="btn-quiet" href="#/" aria-label={t('qaClose')}>✕</a>
       </div>
 
-      <AnimalScene animal="owl" mood={owlMood({ empty: events.every((e) => e.deleted), incomplete, gain: Number(tot.gainThb.n) })} />
+      <section class="sum" aria-labelledby="pf-value-l">
+        <p id="pf-value-l" class="muted">{t('pfTotalValue')}{tot.incomplete && <> <span class="badge badge-warn">{t('pfIncomplete')}</span></>}</p>
+        <p class="sum-num" data-testid="pf-value"><Fig a={tot.valueThb} text={baht(tot.valueThb)} /></p>
+        <p class={`sum-gain ${tone(tot.gainThb)}`}>
+          {t('pfTrueProfit')} <span data-testid="pf-gain"><Fig a={tot.gainThb} text={signedBaht(tot.gainThb)} /></span>{' '}
+          <span data-testid="pf-pct">{tot.pct ? <Fig a={mul(tot.pct, q(100))} text={signedPct(tot.pct)} /> : '—'}</span>
+        </p>
+      </section>
+      <AnimalScene short animal="owl" mood={owlMood({ empty: events.every((e) => e.deleted), incomplete, gain: Number(tot.gainThb.n) })} />
 
-      <div class="qa-chips">
-        <a class="btn-quiet" href="#/stocks/inbox">{t('pfUpload')}</a>
-        <a class="btn-quiet" href="#/stocks/new">{t('pfAdd')}</a>
-        <a class="btn-quiet" href="#/stocks/tax">{t('tx2Link')}</a>
-      </div>
-
-      <div class="pf-tabs" role="group">
-        <button type="button" class="qa-tab" aria-pressed={tab === 'pf'} onClick={() => setTab('pf')}>{t('pfTabPortfolio')}</button>
-        <button type="button" class="qa-tab" aria-pressed={tab === 'hist'} onClick={() => setTab('hist')}>{t('pfTabHistory')}</button>
-      </div>
-
-      <MethodSwitch />
-
-      {tab === 'hist' ? <History /> : (
-        <>
-          {pricesError.value && <p class="muted small" role="status">{t('pfPricesError')}</p>}
-
-          <section class="hero pf-hero" aria-labelledby="pf-value-l">
-            <p id="pf-value-l" class="hero-label">{t('pfTotalValue')}{tot.incomplete && <span class="badge badge-warn">{t('pfIncomplete')}</span>}</p>
-            <p class="pf-big" data-testid="pf-value"><Fig a={tot.valueThb} text={baht(tot.valueThb)} /></p>
-            {staleHeld && <p class="small" data-testid="pf-stale-hint" style={{ color: 'var(--warn)' }}>{t('pfStaleHint')}</p>}
-            <p class="hero-label">{t('pfTrueProfit')}</p>
-            <p class="pf-gain">
-              <span data-testid="pf-gain"><Fig a={tot.gainThb} text={signedBaht(tot.gainThb)} /></span>{' '}
-              <span data-testid="pf-pct">{tot.pct ? <Fig a={mul(tot.pct, q(100))} text={signedPct(tot.pct)} /> : '—'}</span>
-            </p>
-            <p class="small" data-testid="pf-realized">
-              {t('pfRealized')} <Fig a={tot.realizedThb} text={signedBaht(tot.realizedThb)} />{' '}
-              <span class="muted">{methodNote(tot.method)}</span>
-              {!isZero(tot.realizedFromFxThb) && <><br /><span class="muted">{t('pfRealizedSplit', signedBaht(tot.realizedFromPriceThb), signedBaht(tot.realizedFromFxThb))}</span></>}
-            </p>
-            <p class="small" data-testid="pf-unrealized">{t('pfUnrealized')} <Fig a={tot.unrealizedThb} text={signedBaht(tot.unrealizedThb)} /></p>
-            <p class="small muted" data-testid="pf-total-explain">{t('pfTotalExplain')}</p>
-            <XirrLine x={xirr} />
-            <p class="small muted">{t('pfExactHint')}</p>
-          </section>
-
-          {incomplete && (
-            <section class="si-note" data-testid="pf-incomplete" role="status">
-              <strong>{t('pfIncompleteTitle')}</strong>
-              {missingPrice.length > 0 && <p class="small">{t('pfIncompleteNoPrice', missingPrice.join(', '))}</p>}
-              {rateEst && <p class="small" data-testid="pf-rate-est">{t('pfRateEstimated', rateEst)}</p>}
-              {p.incompleteCost.length > 0 && <p class="small">{t('pfIncompleteCost', p.incompleteCost.join(', '))}</p>}
-              {!isZero(tot.excludedCostThb) && <p class="small">{t('pfIncompleteExcluded', baht(tot.excludedCostThb))}</p>}
-              {missingPrice.length === 0 && p.incompleteCost.length === 0 && !rateEst && <p class="small">{t('pfIncompleteOther')}</p>}
-            </section>
-          )}
-
-          <ul class="rows pf-split">
-            <li class="row"><span>{t('pfFromPrice')}</span><span data-testid="pf-fromPrice"><Fig a={tot.fromPriceThb} text={signedBaht(tot.fromPriceThb)} /></span></li>
-            <li class="row"><span>{t('pfFromFx')}</span><span data-testid="pf-fromFx"><Fig a={tot.fromFxThb} text={signedBaht(tot.fromFxThb)} /></span></li>
-            <li class="row"><span>{t('pfDividends')}</span><span><Fig a={tot.dividendsNetThb} text={signedBaht(tot.dividendsNetThb)} /></span></li>
-            <li class="row"><span>{t('pfFxRealized')}</span><span><Fig a={tot.fxRealizedThb} text={signedBaht(tot.fxRealizedThb)} /></span></li>
-          </ul>
-
-          <h2 class="section-title">{t('pfPartsTitle')}</h2>
-          <ul class="rows">
-            <PartCard name={t('pfPartTh')} p={p.th} />
-            <PartCard name={t('pfPartUs')} p={p.us} />
-            <PartCard name={t('pfPartUsd')} p={p.usdCash} extra={t('pfUsdBalance', num(usdLeft))} />
-          </ul>
-
-          <h2 class="section-title">{t('pfHoldings')}</h2>
-          {p.rows.length === 0 ? <p class="muted">{t('pfNoHoldings')}</p> : (
-            <ul class="rows">{p.rows.map((r) => <Holding key={r.market + r.symbol} row={r} now={now} />)}</ul>
-          )}
-          <button type="button" class="btn-quiet" disabled={busy} onClick={manualRefresh}>{t('pfRefresh')}</button>
-
-          {warns.length > 0 && (
-            <section data-testid="pf-warnings" aria-labelledby="pf-warn-h">
-              <h2 id="pf-warn-h" class="section-title">{t('pfWarningsTitle')}</h2>
-              <ul class="rows">
-                {warns.map((w) => {
-                  const e = events.find((x) => x.id === w.eventId);
-                  return (
-                    <li class="row pf-warn" key={w.eventId + w.code}>
-                      <span class="small">
-                        {e && <strong>{thaiShort(e.date)}{e.symbol ? ` ${e.symbol}` : ` ${strings.siKinds[e.kind] ?? ''}`}</strong>}<br />
-                        {strings.pfWarn[w.code] ?? t('pfWarnOther', w.code)}
-                      </span>
-                      {e && <a class="btn-quiet" href={`#/stocks/edit/${e.id}`}>{t('pfWarnEdit')}</a>}
-                    </li>
-                  );
-                })}
-              </ul>
-            </section>
-          )}
-        </>
+      {pricesError.value && <p class="muted small" role="status">{t('pfPricesError')}</p>}
+      {staleHeld.length > 0 && (
+        <a class="alert" data-testid="pf-stale-hint" href={holdHref(staleHeld[0])}>
+          <Icon name="warn" /><span>{t('pfStaleRow', staleHeld.map((r) => r.symbol))}</span><Icon name="right" />
+        </a>
       )}
-      <p><a class="btn-quiet" href="#/">{t('backHome')}</a></p>
+      {incomplete && (
+        <section class="si-note" data-testid="pf-incomplete" role="status">
+          <strong>{t('pfIncompleteTitle')}</strong>
+          {missingPrice.length > 0 && <p class="small">{t('pfIncompleteNoPrice', missingPrice.join(', '))}</p>}
+          {rateEst && <p class="small" data-testid="pf-rate-est">{t('pfRateEstimated', rateEst)}</p>}
+          {p.incompleteCost.length > 0 && <p class="small">{t('pfIncompleteCost', p.incompleteCost.join(', '))}</p>}
+          {!isZero(tot.excludedCostThb) && <p class="small">{t('pfIncompleteExcluded', baht(tot.excludedCostThb))}</p>}
+          {missingPrice.length === 0 && p.incompleteCost.length === 0 && !rateEst && <p class="small">{t('pfIncompleteOther')}</p>}
+        </section>
+      )}
+      {warns.length > 0 && (
+        <details data-testid="pf-warnings">
+          <summary class="alert"><Icon name="warn" /><span>{t('pfWarnCount', warns.length)}</span><Icon name="right" /></summary>
+          <ul class="rows">
+            {warns.map((w) => {
+              const e = events.find((x) => x.id === w.eventId);
+              return (
+                <li class="row pf-warn" key={w.eventId + w.code}>
+                  <span class="small">
+                    {e && <strong>{thaiShort(e.date)}{e.symbol ? ` ${e.symbol}` : ` ${strings.siKinds[e.kind] ?? ''}`}</strong>}<br />
+                    {strings.pfWarn[w.code] ?? t('pfWarnOther', w.code)}
+                  </span>
+                  {e && <a class="btn-quiet" href={`#/stocks/edit/${e.id}`}>{t('pfWarnEdit')}</a>}
+                </li>
+              );
+            })}
+          </ul>
+        </details>
+      )}
+
+      <nav class="tiles" aria-label={t('pfTitle')}>
+        <Tile href="#/stocks/gain" icon="pie" text={t('pfGainTitle')} />
+        <Tile href="#/stocks/history" icon="clock" text={t('pfTabHistory')} />
+        <Tile href="#/stocks/inbox" icon="up" text={t('pfUpload')} />
+        <Tile href="#/stocks/new" icon="plus" text={t('pfAdd')} />
+        {theme.value !== 'animals' && <Tile href="#/stocks/tax" icon="acorn" text={t('tabTax')} />}
+      </nav>
+
+      <div class="list-head">
+        <h2 class="section-title">{t('pfHoldings')}</h2>
+        <button type="button" class="icon-btn" aria-label={t('pfRefresh')} disabled={busy} onClick={manualRefresh}><Icon name="refresh" /></button>
+      </div>
+      {p.rows.length === 0 && <p class="muted">{t('pfNoHoldings')}</p>}
+      {(p.rows.length > 0 || !isZero(usdLeft)) && (
+        <ul class="list">
+          {p.rows.map((r) => <HoldingRow key={r.market + r.symbol} row={r} now={now} />)}
+          {!isZero(usdLeft) && (
+            <li>
+              <a href="#/stocks/gain" data-testid="pf-row-usd">
+                <span class="list-main">{t('pfPartUsd')}<small>{t('pfUsdBalance', num(usdLeft))}</small>
+                  {p.usdCash.incomplete && <span class="badge badge-warn">{t('pfIncomplete')}</span>}</span>
+                <span class="list-amt">{noRate ? '—' : baht(p.usdCash.valueThb)}
+                  {!noRate && <small class={tone(p.usdCash.gainThb)}>{signedBaht(p.usdCash.gainThb)} ({signedPct(p.usdCash.pct)})</small>}
+                </span>
+                <Icon name="right" />
+              </a>
+            </li>
+          )}
+        </ul>
+      )}
     </main>
   );
 }

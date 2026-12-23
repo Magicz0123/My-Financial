@@ -8,6 +8,9 @@ import { theme } from './theme';
 
 const isForm = (p: string) => /^#\/(add($|\?)|stocks\/(new$|edit\/))/.test(p);
 
+/** หน้าย่อยของพอร์ตยังนับเป็นแท็บพอร์ต */
+const tabOf = (p: string) => (/^#\/stocks\/(gain$|history$|hold\/)/.test(p) ? '#/stocks' : p);
+
 /** เมนูล่าง เฉพาะธีมสีตามสัตว์ (ธีมเดิมใช้เมนูในหน้าแรก) หน้าฟอร์มไม่แสดง เพื่อไม่ให้กดพลาดระหว่างกรอก */
 export function TabBar() {
   void configVersion.value;
@@ -20,7 +23,7 @@ export function TabBar() {
   return (
     <nav class="tabs no-print" aria-label={t('tabsLabel')}>
       {tabs.map(([href, label, icon]) => (
-        <a key={href} href={href} aria-current={path === href ? 'page' : undefined}><Icon name={icon} /><span>{label}</span></a>
+        <a key={href} href={href} aria-current={tabOf(path) === href ? 'page' : undefined}><Icon name={icon} /><span>{label}</span></a>
       ))}
     </nav>
   );

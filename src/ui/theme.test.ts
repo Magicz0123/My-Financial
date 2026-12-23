@@ -51,9 +51,9 @@ describe('theme startup', () => {
 describe('animals theme', () => {
   const root = document.documentElement;
   it.each([
-    ['#/', 'otter'], ['', 'otter'], ['#/wallets', 'otter'], ['#/settings', 'otter'], ['#/bills', 'otter'],
+    ['#/', 'otter'], ['', 'otter'], ['#/wallets', 'otter'], ['#/settings', 'otter'], ['#/settings/budget', 'otter'], ['#/bills', 'otter'],
     ['#/tx', 'beaver'], ['#/add', 'beaver'], ['#/add?edit=1', 'beaver'], ['#/categories', 'beaver'],
-    ['#/stocks', 'owl'], ['#/stocks/new', 'owl'], ['#/stocks/edit/a', 'owl'], ['#/stocks/inbox', 'owl'], ['#/summary', 'owl'],
+    ['#/stocks', 'owl'], ['#/stocks/hold/US/AAPL', 'owl'], ['#/stocks/new', 'owl'], ['#/stocks/edit/a', 'owl'], ['#/stocks/inbox', 'owl'], ['#/summary', 'owl'],
     ['#/stocks/tax', 'squirrel'],
   ])('%s → %s', (path, animal) => expect(animalFor(path)).toBe(animal));
 

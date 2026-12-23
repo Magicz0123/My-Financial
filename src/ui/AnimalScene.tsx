@@ -11,11 +11,12 @@ const DRAWINGS: Record<Animal, () => Promise<{ default: string }>> = {
   squirrel: () => import('./scenes/squirrel.svg?raw'),
 };
 
-export function AnimalScene(props: { animal: Animal; mood: Mood }) {
+/** short = ฉากเตี้ย สำหรับหน้าที่ต้องเหลือที่ให้รายการข้างล่าง */
+export function AnimalScene(props: { animal: Animal; mood: Mood; short?: boolean }) {
   return theme.value === 'animals' ? <Scene {...props} /> : null;
 }
 
-function Scene({ animal, mood }: { animal: Animal; mood: Mood }) {
+function Scene({ animal, mood, short }: { animal: Animal; mood: Mood; short?: boolean }) {
   const [svg, setSvg] = useState('');
   const [away, setAway] = useState(false);
   const box = useRef<HTMLDivElement>(null);
@@ -40,7 +41,7 @@ function Scene({ animal, mood }: { animal: Animal; mood: Mood }) {
   }, [svg, mood.acorns]);
 
   return (
-    <div ref={box} class={`scene no-print ${mood.cls} ${away ? 'away' : ''}`} data-animal-scene={animal} style={{ '--drop': String(1 - (mood.water ?? 1)) }}>
+    <div ref={box} class={`scene no-print ${mood.cls} ${away ? 'away' : ''} ${short ? 'short' : ''}`} data-animal-scene={animal} style={{ '--drop': String(1 - (mood.water ?? 1)) }}>
       <div ref={art} class="scene-art" dangerouslySetInnerHTML={{ __html: svg }} />
       <p class="scene-say">{mood.text}</p>
     </div>

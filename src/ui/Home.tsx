@@ -14,7 +14,7 @@ import { configVersion, Setup } from './Setup';
 import { strings, t } from './strings';
 import { theme } from './theme';
 
-function FieldStrip() {
+export function FieldStrip() {
   return (
     <svg class="field-strip" viewBox="0 0 320 48" preserveAspectRatio="none" aria-hidden="true" focusable="false">
       <path d="M0 14 C40 4 80 24 120 14 S200 4 240 14 S300 22 320 12 V48 H0Z" style={{ fill: 'var(--strip-1)' }} />
@@ -38,10 +38,13 @@ function thaiDate(d: string): string {
   return t('dateTh', day, strings.monthShort[m - 1], y + 543);
 }
 
-function SyncStatus() {
+export function syncText(): string {
   const n = outboxCount.value;
-  const text = syncError.value && n > 0 ? t('syncError') : !online.value ? t('syncOffline') : n > 0 ? t('syncPending', n) : t('syncDone');
-  return <p class="sync" role="status">{text}</p>;
+  return syncError.value && n > 0 ? t('syncError') : !online.value ? t('syncOffline') : n > 0 ? t('syncPending', n) : t('syncDone');
+}
+
+function SyncStatus() {
+  return <p class="sync" role="status">{syncText()}</p>;
 }
 
 export function Home() {

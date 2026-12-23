@@ -15,6 +15,15 @@ const PATHS = {
   inbox: 'M4 13l3-8h10l3 8v6H4zM4 13h5l1 3h4l1-3h5',
   wallet: 'M4 7h15v12H4zM4 7l11-3v3M19 11h-5v4h5',
   tag: 'M4 4h8l8 8-8 8-8-8zM8 8h.01',
+  left: 'M15 5l-7 7 7 7',
+  right: 'M9 5l7 7-7 7',
+  up: 'M12 16V4M7 9l5-5 5 5M5 20h14',
+  pie: 'M12 3v9h9A9 9 0 1 1 12 3zM16 3.5A9 9 0 0 1 20.5 8H16z',
+  clock: 'M12 3a9 9 0 1 0 .01 0M12 7v5l3 2',
+  refresh: 'M20 11a8 8 0 1 0-2 6M20 5v6h-6',
+  warn: 'M12 4l9 16H3zM12 10v4M12 17v.01',
+  palette: 'M12 3a9 9 0 1 0 0 18c2 0 2-2 1-3s0-3 2-3h3a3 3 0 0 0 3-3c0-5-4-9-9-9M8 11v.01M11 7.5v.01M16 9v.01',
+  cloud: 'M7 18a4 4 0 0 1 0-8 5 5 0 0 1 10-1 4.5 4.5 0 0 1 0 9z',
 } as const;
 export type IconName = keyof typeof PATHS;
 

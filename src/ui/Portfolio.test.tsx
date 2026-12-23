@@ -4,6 +4,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Portfolio } from './Portfolio';
 import * as stocks from '../data/stocks';
 import { stockEvents } from '../data/store';
+import { navigate } from './router';
+import { applyTheme } from './theme';
 import type { StockEvent } from '../stocks/types';
 
 vi.mock('../data/stocks', async (orig) => {
@@ -26,7 +28,12 @@ const setPrices = (at = '2026-12-21T03:05:00Z') => {
   stocks.usdThb.value = { now: '36', at };
 };
 
+/** เปิดหน้าย่อยของพอร์ต */
+const at = (path: string) => { navigate(path); return render(<Portfolio />); };
+const AAPL = '#/stocks/hold/US/AAPL', PTT = '#/stocks/hold/TH/PTT';
+
 beforeEach(() => {
+  navigate('#/stocks');
   vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
   vi.setSystemTime(NOW);
   mem.clear();
@@ -49,6 +56,7 @@ describe('Portfolio', () => {
     expect(getByTestId('pf-gain').textContent).toContain('+฿460.00');
     expect(getByTestId('pf-pct').textContent).toBe('+13.14%');
     // แยกส่วนราคา / ค่าเงิน
+    act(() => navigate('#/stocks/gain'));
     expect(getByTestId('pf-fromPrice').textContent).toContain('+฿360.00');
     expect(getByTestId('pf-fromFx').textContent).toContain('+฿100.00');
     getByText('หุ้นอเมริกา'); getByText('หุ้นไทย'); getByText('เงินดอลลาร์');
@@ -76,9 +84,10 @@ describe('Portfolio', () => {
     setPrices();
     stocks.pricesError.value = 'network';
     const { getByText, container } = render(<Portfolio />);
-    getByText('ราคา ณ 10:05');
-    expect(container.textContent).toContain('60.00');
     getByText('ดึงราคาล่าสุดไม่สำเร็จ แสดงราคาล่าสุดที่เคยได้');
+    act(() => navigate(AAPL));
+    expect(container.textContent).toContain('ราคา ณ 10:05');
+    expect(container.textContent).toContain('60.00');
   });
 
   it('refreshes on open and every 15 minutes; the timer stops after leaving the page', () => {
@@ -91,17 +100,75 @@ describe('Portfolio', () => {
     expect(refreshPrices).toHaveBeenCalledTimes(2);
   });
 
-  it('lists holdings with shares to 4 dp, average cost and price time', () => {
+  it('lists one short line per holding that opens its own page with the details', () => {
     stockEvents.value = usEvents();
     setPrices();
-    const { getByTestId } = render(<Portfolio />);
+    const { getByTestId, queryByTestId } = render(<Portfolio />);
     const row = getByTestId('pf-row-AAPL');
-    expect(row.querySelector('strong')!.textContent).toBe('AAPL');
-    expect(row.textContent).toContain('US');
+    expect(row.getAttribute('href')).toBe(AAPL);
+    expect(row.textContent).toContain('AAPL');
     expect(row.textContent).toContain('1.0000 หุ้น');
-    expect(row.textContent).toContain('ต้นทุนเฉลี่ย 50.00');
-    expect(row.textContent).toContain('ราคา ณ 10:05');
+    expect(row.textContent).toContain('฿2,160.00');
     expect(row.textContent).toContain('+฿410.00');
+    expect(row.textContent).toContain('+23.43%');
+    expect(row.textContent).not.toContain('ต้นทุนเฉลี่ย');
+    act(() => navigate(AAPL));
+    const page = getByTestId('pf-hold-AAPL').textContent!;
+    expect(page).toContain('1.0000 หุ้น');
+    expect(getByTestId('pf-dime-AAPL').textContent).toContain('50.00 USD/หุ้น');
+    expect(page).toContain('ราคา ณ 10:05');
+    expect(page).toContain('+฿410.00');
+    expect(page).toContain('ส่วนจากราคาหุ้น+฿360.00');
+    expect(page).toContain('ส่วนจากค่าเงิน+฿50.00');
+    expect(queryByTestId('pf-value')).toBeNull();
+  });
+
+  it('dollar cash has its own line on the first page', () => {
+    stockEvents.value = usEvents();
+    setPrices();
+    const row = render(<Portfolio />).getByTestId('pf-row-usd');
+    expect(row.textContent).toContain('50.00');
+    expect(row.textContent).toContain('฿1,800.00');
+    expect(row.textContent).toContain('+฿50.00');
+  });
+
+  it('has icon buttons to the other pages; the original themes also get the tax page', () => {
+    const { container } = render(<Portfolio />);
+    const links = [...container.querySelectorAll('.tiles a')];
+    expect(links.map((a) => a.getAttribute('href'))).toEqual(['#/stocks/gain', '#/stocks/history', '#/stocks/inbox', '#/stocks/new', '#/stocks/tax']);
+    for (const a of links) expect(a.textContent).not.toBe('');
+    act(() => applyTheme('animals'));
+    expect([...container.querySelectorAll('.tiles a')].map((a) => a.getAttribute('href'))).not.toContain('#/stocks/tax'); // อยู่ในเมนูล่างแล้ว
+    act(() => applyTheme('wheat'));
+  });
+
+  it.each(['#/stocks/gain', '#/stocks/history', '#/stocks/hold/US/AAPL'])('%s has a back link to the first page', (path) => {
+    stockEvents.value = usEvents();
+    setPrices();
+    const { getByRole } = at(path);
+    expect(getByRole('link', { name: 'กลับพอร์ตหุ้น' }).getAttribute('href')).toBe('#/stocks');
+  });
+
+  it.each(['#/stocks/hold/US/GONE', '#/stocks/hold/US/%E0%A4%A', '#/stocks/hold/US'])('%s says it is not held instead of breaking', (path) => {
+    const { getByText, getByRole } = at(path);
+    getByText('ไม่ได้ถือหุ้นตัวนี้แล้ว');
+    getByRole('link', { name: 'กลับพอร์ตหุ้น' });
+  });
+
+  it('opening a sub page does not restart the price timer or fetch again', () => {
+    render(<Portfolio />);
+    act(() => navigate('#/stocks/gain'));
+    act(() => navigate('#/stocks'));
+    expect(refreshPrices).toHaveBeenCalledTimes(1);
+  });
+
+  it('the profit page adds up: held + sold + dividends + realized fx = true profit', () => {
+    stockEvents.value = usEvents();
+    setPrices();
+    const { getByTestId } = at('#/stocks/gain');
+    expect(getByTestId('pf-unrealized').textContent).toContain('+฿460.00');
+    expect(getByTestId('pf-realized').textContent).toContain('฿0.00');
+    expect(getByTestId('pf-sum').textContent).toContain('+฿460.00');
   });
 
   it('tapping a figure reveals its exact value, accessibly', () => {
@@ -139,7 +206,9 @@ describe('Portfolio', () => {
     stockEvents.value = [ev({ id: 'b', kind: 'buy', market: 'TH', symbol: 'PTT', shares: '1', price: '34', amount: '34' })];
     stocks.prices.value = { PTT: { price: '34', at: '2026-12-17T09:00:00Z' } };
     const { getByTestId } = render(<Portfolio />);
-    expect(getByTestId('pf-stale-hint').textContent).toBe('บางตัวใช้ราคาเก่า');
+    const hint = getByTestId('pf-stale-hint');
+    expect(hint.textContent).toBe('PTT ใช้ราคาเก่า แตะเพื่อกรอกราคาใหม่');
+    expect(hint.getAttribute('href')).toBe(PTT);
     cleanup();
     stocks.prices.value = { PTT: { price: '34', at: '2026-12-21T03:00:00Z' } };
     expect(render(<Portfolio />).queryByTestId('pf-stale-hint')).toBeNull();
@@ -163,6 +232,7 @@ describe('Portfolio', () => {
     expect(n.textContent).toContain('ประมาณ');
     expect(n.textContent).toContain('2026-12-19');
     expect(n.textContent).not.toContain('ยังไม่มีราคา/เรท');
+    act(() => navigate('#/stocks/gain'));
     const usd = getByText('เงินดอลลาร์').closest('li')!;
     expect(usd.textContent).toContain('฿1,700.00'); // 50 USD × 34
     expect(usd.textContent).toContain('ไม่ครบ');
@@ -170,7 +240,7 @@ describe('Portfolio', () => {
 
   it('offers manual price when missing or older than 1 business day, and stores it as manual', () => {
     stockEvents.value = [ev({ id: 'b', kind: 'buy', market: 'TH', symbol: 'PTT', shares: '100', price: '34', amount: '3400' })];
-    const { getByText, getByLabelText, getByTestId, queryByText } = render(<Portfolio />);
+    const { getByText, getByLabelText, getByTestId, queryByText } = at(PTT);
     getByText('หุ้นไทยต้องกรอกราคาเอง (ระบบดึงราคาหุ้นไทยอัตโนมัติไม่ได้)');
     expect(queryByText('กรอกราคาเอง')).toBeNull(); // ช่องกรอกขึ้นเลย ไม่ต้องกดปุ่ม
     fireEvent.input(getByLabelText('ราคาของ PTT'), { target: { value: 'abc' } });
@@ -180,17 +250,21 @@ describe('Portfolio', () => {
     fireEvent.click(getByText('บันทึกราคา'));
     expect(stocks.prices.value.PTT).toMatchObject({ price: '35.5', source: 'manual' });
     expect(JSON.parse(mem.get('fin.stockPrices')!).prices.PTT.source).toBe('manual');
-    const row = getByTestId('pf-row-PTT');
+    const row = getByTestId('pf-hold-PTT');
     expect(row.textContent).toContain('(กรอกเอง)');
     expect(row.textContent).toContain('ราคา ณ 12:00');
     expect(queryByText('ราคาเก่ากว่า 1 วันทำการ')).toBeNull();
     expect(queryByText('หุ้นไทยต้องกรอกราคาเอง (ระบบดึงราคาหุ้นไทยอัตโนมัติไม่ได้)')).toBeNull();
     expect(queryByText('บันทึกราคา')).toBeNull();
+    fireEvent.click(getByText('กรอกราคาเอง')); // พิมพ์ผิดแก้ได้ทันที ไม่ต้องรอราคาเก่า
+    fireEvent.input(getByLabelText('ราคาของ PTT'), { target: { value: '36' } });
+    fireEvent.click(getByText('บันทึกราคา'));
+    expect(stocks.prices.value.PTT).toMatchObject({ price: '36', source: 'manual' });
   });
 
   it('US holding without a price still needs the button first (no inline input, no Thai note)', () => {
     stockEvents.value = [ev({ id: 'u', kind: 'buy', market: 'US', symbol: 'NASDAQ:AAPL', shares: '1', price: '100', amount: '100', rate: '35' })];
-    const { getByText, queryByLabelText, queryByText } = render(<Portfolio />);
+    const { getByText, queryByLabelText, queryByText } = at(AAPL);
     expect(queryByLabelText('ราคาของ AAPL')).toBeNull();
     expect(queryByText('หุ้นไทยต้องกรอกราคาเอง (ระบบดึงราคาหุ้นไทยอัตโนมัติไม่ได้)')).toBeNull();
     fireEvent.click(getByText('กรอกราคาเอง'));
@@ -200,11 +274,11 @@ describe('Portfolio', () => {
   it('weekend gap is not stale (Fri → Mon) but Thu → Mon is', () => {
     stockEvents.value = [ev({ id: 'b', kind: 'buy', market: 'TH', symbol: 'PTT', shares: '1', price: '34', amount: '34' })];
     stocks.prices.value = { PTT: { price: '34', at: '2026-12-18T09:00:00Z' } }; // ศุกร์
-    const a = render(<Portfolio />);
+    const a = at(PTT);
     expect(a.queryByLabelText('ราคาของ PTT')).toBeNull();
     a.unmount();
     stocks.prices.value = { PTT: { price: '34', at: '2026-12-17T09:00:00Z' } }; // พฤหัส
-    const b = render(<Portfolio />);
+    const b = at(PTT);
     b.getByText('ราคาเก่ากว่า 1 วันทำการ');
     b.getByLabelText('ราคาของ PTT'); // TH เก่า → ช่องกรอกขึ้นเลย
     b.getByText('หุ้นไทยต้องกรอกราคาเอง (ระบบดึงราคาหุ้นไทยอัตโนมัติไม่ได้)');
@@ -227,26 +301,18 @@ describe('Portfolio', () => {
       ev({ id: 'new', kind: 'buy', market: 'TH', symbol: 'PTT', shares: '1', price: '34', amount: '34', date: '2026-12-20' }),
       ev({ id: 'gone', kind: 'deposit', thb: '5', date: '2026-12-19', deleted: true }),
     ];
-    const { getByText, getAllByTestId } = render(<Portfolio />);
-    fireEvent.click(getByText('ประวัติ'));
+    const { getAllByTestId } = at('#/stocks/history');
     const rows = getAllByTestId('pf-hist');
     expect(rows).toHaveLength(2);
     expect(rows[0].getAttribute('href')).toBe('#/stocks/edit/new');
     expect(rows[1].getAttribute('href')).toBe('#/stocks/edit/old');
   });
 
-  it('links to slip upload and manual add', () => {
-    const { getByText } = render(<Portfolio />);
-    expect(getByText('อัปโหลดสลิป').getAttribute('href')).toBe('#/stocks/inbox');
-    expect(getByText('เพิ่มรายการเอง').getAttribute('href')).toBe('#/stocks/new');
-  });
-
   it('history row for a buy shows shares x price per share, value, fees, total paid and THB', () => {
     stockEvents.value = [
       ev({ id: 'b', kind: 'buy', market: 'US', symbol: 'NASDAQ:AAPL', shares: '2', price: '200', commission: '1', vat: '0.07', rate: '35', date: '2026-12-20' }),
     ];
-    const { getByText, getByTestId } = render(<Portfolio />);
-    fireEvent.click(getByText('ประวัติ'));
+    const { getByText, getByTestId } = at('#/stocks/history');
     const box = getByTestId('pf-hist-trade');
     const txt = box.textContent!;
     expect(txt).toContain('2.0000 หุ้น × 200.00 USD ต่อหุ้น');
@@ -261,8 +327,7 @@ describe('Portfolio', () => {
 
   it('history row for a sell shows net received = value - fees', () => {
     stockEvents.value = [ev({ id: 's', kind: 'sell', market: 'TH', symbol: 'PTT', shares: '10', price: '35', commission: '5', date: '2026-12-20' })];
-    const { getByText, getByTestId } = render(<Portfolio />);
-    fireEvent.click(getByText('ประวัติ'));
+    const { getByTestId } = at('#/stocks/history');
     const txt = getByTestId('pf-hist-trade').textContent!;
     expect(txt).toContain('10.0000 หุ้น × 35.00 บาท ต่อหุ้น');
     expect(txt).toContain('รับจริง 345.00 บาท');
@@ -283,42 +348,38 @@ describe('Portfolio cost method (FIFO lots / Dime average)', () => {
   it('defaults to FIFO; switching to Dime is remembered on this device and keeps the total', () => {
     stockEvents.value = lotEvents();
     setPrices();
-    const { getByRole, getByTestId } = render(<Portfolio />);
+    const { getByRole, getByTestId, container } = at('#/stocks/gain');
     const fifoBtn = getByRole('button', { name: 'FIFO (lot)' });
     const avgBtn = getByRole('button', { name: 'แบบ Dime (เฉลี่ย)' });
     expect(fifoBtn.getAttribute('aria-pressed')).toBe('true');
     expect(getByTestId('pf-realized').textContent).toContain('+฿1,520.00');
-    expect(getByTestId('pf-realized').textContent).toContain('คิดแบบ FIFO');
-    const gain = getByTestId('pf-gain').textContent;
+    expect(container.textContent).toContain('คิดแบบ FIFO');
+    const gain = getByTestId('pf-sum').textContent;
     fireEvent.click(avgBtn);
     expect(avgBtn.getAttribute('aria-pressed')).toBe('true');
     expect(mem.get('fin.stockCostMethod')).toBe('avg');
     expect(getByTestId('pf-realized').textContent).toContain('+฿1,170.00');
-    expect(getByTestId('pf-realized').textContent).toContain('ต้นทุนเฉลี่ย');
-    expect(getByTestId('pf-gain').textContent).toBe(gain);
+    expect(container.textContent).toContain('คิดแบบต้นทุนเฉลี่ย');
+    expect(getByTestId('pf-sum').textContent).toBe(gain);
     expect(getByTestId('pf-unrealized')).toBeTruthy();
   });
 
   it('shows the Dime check line (shares left, average cost per share) in both views', () => {
     stockEvents.value = lotEvents();
     setPrices();
-    const { getByTestId, getByRole } = render(<Portfolio />);
+    const { getByTestId } = at(AAPL);
     const line = () => getByTestId('pf-dime-AAPL').textContent!;
     expect(line()).toContain('ตรวจกับ Dime:');
-    expect(line()).toContain('หุ้นคงเหลือ 1.5000 หุ้น');
-    expect(line()).toContain('ต้นทุนเฉลี่ย 60.00 USD/หุ้น');
-    fireEvent.click(getByRole('button', { name: 'แบบ Dime (เฉลี่ย)' }));
-    expect(line()).toContain('ต้นทุนเฉลี่ย 60.00 USD/หุ้น');
+    expect(line()).toContain('หุ้นคงเหลือ1.5000 หุ้น');
+    expect(line()).toContain('ต้นทุนเฉลี่ย60.00 USD/หุ้น');
+    act(() => stocks.setCostMethod('avg'));
+    expect(line()).toContain('ต้นทุนเฉลี่ย60.00 USD/หุ้น');
   });
 
-  it('FIFO: expands remaining lots, sold-out lots collapsed, lot tap splits price/FX; Dime view has no lots', () => {
+  it('FIFO: shows remaining lots, sold-out lots collapsed, lot tap splits price/FX; Dime view has no lots', () => {
     stockEvents.value = lotEvents();
     setPrices();
-    const { getByRole, getByTestId, queryByRole } = render(<Portfolio />);
-    const toggle = getByRole('button', { name: 'ดู lot (2)' });
-    expect(toggle.getAttribute('aria-expanded')).toBe('false');
-    fireEvent.click(toggle);
-    expect(toggle.getAttribute('aria-expanded')).toBe('true');
+    const { getByRole, getByTestId, queryByTestId } = at(AAPL);
     const lots = getByTestId('pf-lots-AAPL');
     expect(lots.textContent).toContain('AAPL 02');
     expect(lots.textContent).toContain('เหลือ 0.5000 จาก 1.0000 หุ้น');
@@ -334,15 +395,14 @@ describe('Portfolio cost method (FIFO lots / Dime average)', () => {
     const split = getByTestId('pf-lot-split-b3').textContent!;
     expect(split).toContain('จากราคาหุ้น −฿360.00');
     expect(split).toContain('จากค่าเงิน +฿70.00');
-    fireEvent.click(getByRole('button', { name: 'แบบ Dime (เฉลี่ย)' }));
-    expect(queryByRole('button', { name: 'ดู lot (2)' })).toBeNull();
+    act(() => stocks.setCostMethod('avg'));
+    expect(queryByTestId('pf-lots-AAPL')).toBeNull();
   });
 
   it('history: FIFO sell rows list the lots used and the gain split; Dime rows do not list lots', () => {
     stockEvents.value = lotEvents();
     setPrices();
-    const { getByText, getByRole, getAllByTestId } = render(<Portfolio />);
-    fireEvent.click(getByText('ประวัติ'));
+    const { getByRole, getAllByTestId } = at('#/stocks/history');
     const sellBox = () => getAllByTestId('pf-hist-trade')[0].parentElement!.textContent!;
     expect(sellBox()).toContain('ตัดจาก (เก่าสุดก่อน): AAPL 01 หมด · 02 บางส่วน 0.5000');
     expect(sellBox()).toContain('กำไร +฿1,520.00');
@@ -358,22 +418,22 @@ describe('Portfolio cost method (FIFO lots / Dime average)', () => {
       ev({ id: 'p1', kind: 'buy', market: 'TH', symbol: 'PTT', shares: '100', price: '30', date: '2026-01-10', createdAt: '2026-01-10T02:00:00Z' }),
     ];
     stocks.usdThb.value = { now: '36', at: '2026-12-21T03:05:00Z' };
-    const { getByTestId } = render(<Portfolio />);
+    const { getByTestId } = at('#/stocks/gain');
     const x = getByTestId('pf-xirr').textContent!;
     expect(x).toMatch(/[+−]\d+\.\d\d%/);
     expect(x).toContain('ประมาณ');
     expect(x).toContain('หุ้นที่ยังไม่มีราคาคิดที่ราคาทุน');
-    expect(getByTestId('pf-total-explain').textContent).toContain('ปันผล');
+    expect(getByTestId('pf-sources').textContent).toContain('ปันผล');
   });
 
   it('XIRR: a rate after 30 days of history, a dash before', () => {
     stockEvents.value = lotEvents();
     setPrices();
-    const { getByTestId, unmount } = render(<Portfolio />);
+    const { getByTestId, unmount } = at('#/stocks/gain');
     expect(getByTestId('pf-xirr').textContent).toMatch(/[+−]\d+\.\d\d%/);
     unmount();
     stockEvents.value = usEvents(); // เริ่ม 10 ธ.ค. — ยังไม่ถึง 30 วัน
-    const r2 = render(<Portfolio />);
+    const r2 = at('#/stocks/gain');
     expect(r2.getByTestId('pf-xirr').textContent).toContain('—');
   });
 });

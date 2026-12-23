@@ -39,13 +39,13 @@ function Page() {
   }
   if (route.value === '#/tx') return <Transactions />;
   if (route.value === '#/categories') return <Categories />;
-  if (route.value === '#/settings') return <Settings />;
+  if (route.value === '#/settings' || route.value.startsWith('#/settings/')) return <Settings />;
   if (route.value === '#/wallets') return <Wallets />;
   if (route.value === '#/pending') return <Pending />;
   if (route.value === '#/friends') return <Friends />;
   if (route.value === '#/bills') return <Bills />;
   if (route.value === '#/stocks/inbox') return <StockInbox />;
-  if (route.value === '#/stocks') return <Portfolio />;
+  if (route.value === '#/stocks' || /^#\/stocks\/(gain$|history$|hold\/)/.test(route.value)) return <Portfolio />;
   if (route.value === '#/stocks/tax') return <TaxYear />;
   if (route.value === '#/stocks/new') return <StockEventForm key="new" />;
   if (route.value.startsWith('#/stocks/edit/')) {

@@ -46,6 +46,13 @@ describe('bottom tab bar (animals theme)', () => {
     navigate(path);
     expect(bar(render(<App />).container)).toBeNull();
   });
+  it.each([['#/stocks/gain', '#/stocks'], ['#/stocks/history', '#/stocks'], ['#/stocks/hold/US/AAPL', '#/stocks'], ['#/settings/budget', undefined]])('%s keeps %s marked', (path, tab) => {
+    applyTheme('animals');
+    navigate(path);
+    const { container } = render(<App />);
+    expect(container.querySelector('h1')).toBeTruthy();
+    expect(bar(container)!.querySelector('[aria-current="page"]')?.getAttribute('href')).toBe(tab);
+  });
   it('is not shown before the app is set up', () => {
     applyTheme('animals');
     mem.delete('fin.token');

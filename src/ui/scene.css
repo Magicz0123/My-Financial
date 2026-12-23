@@ -3,6 +3,12 @@
 .scene[data-animal-scene="beaver"] { aspect-ratio: 390 / 256; }
 .scene[data-animal-scene="owl"], .scene[data-animal-scene="squirrel"] { aspect-ratio: 390 / 250; }
 .scene-art svg { position: absolute; inset: 0; width: 100%; height: 100%; display: block; overflow: hidden; }
+/* ฉากเตี้ย: ตัดท้องฟ้าด้านบนและพื้นด้านล่างออก */
+.scene.short .scene-art svg { height: auto; bottom: auto; }
+.scene.short[data-animal-scene="owl"] { aspect-ratio: 390 / 180; }
+.scene.short[data-animal-scene="owl"] .scene-art svg { aspect-ratio: 390 / 250; top: calc(-100% * 28 / 180); }
+.scene.short[data-animal-scene="otter"] { aspect-ratio: 390 / 165; }
+.scene.short[data-animal-scene="otter"] .scene-art svg { aspect-ratio: 390 / 262; top: calc(-100% * 62 / 165); }
 .scene .bgs { will-change: transform; }
 .scene-say { position: absolute; left: 12px; top: 10px; max-width: 56%; margin: 0; padding: 8px 12px; border-radius: 16px 16px 16px 5px; background: #fff; color: #2B3F47; font-size: 14px; line-height: 1.4; text-align: left; box-shadow: 0 4px 14px rgba(30, 60, 70, .14); }
 .scene[data-animal-scene="owl"] .scene-say, .scene[data-animal-scene="squirrel"] .scene-say { max-width: 43%; padding: 8px 10px; } /* ไม่บังหู */
