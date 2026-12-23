@@ -8,6 +8,8 @@ import type { LotRow, Part, PortfolioRow } from '../stocks/portfolio';
 import { tradeView } from '../stocks/tradeView';
 import { portfolioXirr, xirrEndValue, type XirrResult } from '../stocks/xirr';
 import type { Q, StockEvent } from '../stocks/types';
+import { AnimalScene } from './AnimalScene';
+import { owlMood } from './sceneMood';
 import { strings, t } from './strings';
 import { label, NUM } from './stockForm';
 import { baht, exact, num, priceAtLabel, signedBaht, signedPct, thaiShort } from './stockFmt';
@@ -320,6 +322,8 @@ export function Portfolio() {
         <h1 class="title">{t('pfTitle')}</h1>
         <a class="btn-quiet" href="#/" aria-label={t('qaClose')}>✕</a>
       </div>
+
+      <AnimalScene animal="owl" mood={owlMood({ empty: events.every((e) => e.deleted), incomplete, gain: Number(tot.gainThb.n) })} />
 
       <div class="qa-chips">
         <a class="btn-quiet" href="#/stocks/inbox">{t('pfUpload')}</a>

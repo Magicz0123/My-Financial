@@ -1,0 +1,58 @@
+import { addDays, bkkDate } from '../core/time';
+import type { AppState, DateStr, Satang, Tx } from '../core/types';
+import { weekStatus, type WeekStatus } from '../core/week';
+import { t } from './strings';
+
+/** ท่าทางของสัตว์ในฉาก: cls = คลาสท่าทางใน scene.css, water = ระดับน้ำในเขื่อน 0–1, acorns = ลูกโอ๊กในโพรง 0–12 */
+export interface Mood { cls: string; text: string; water?: number; acorns?: number }
+
+export const ACORNS = 12;
+const LOW_WATER = 0.15;
+const STREAK_GOAL = 7;
+
+export function otterMood(color: WeekStatus['color']): Mood {
+  if (color === 'red') return { cls: 'm-over', text: t('scOtterOver') };
+  if (color === 'orange') return { cls: 'm-amber', text: t('scOtterLow') };
+  return { cls: 'm-green', text: t('scOtterOk') };
+}
+
+/** จำนวนวันติดกันที่มีรายการ นับถอยจากวันนี้ (วันนี้ยังไม่จดก็ยังไม่ถือว่าขาด) */
+export function streakDays(txs: Tx[], today: DateStr): number {
+  const days = new Set(txs.filter((x) => !x.deleted).map((x) => x.date));
+  let d = days.has(today) ? today : addDays(today, -1);
+  let n = 0;
+  while (days.has(d)) { n++; d = addDays(d, -1); }
+  return n;
+}
+
+/** สัดส่วนงบอาทิตย์ที่เหลือ 0–1 */
+export function weekShare(w: Pick<WeekStatus, 'budget' | 'weekRemaining'>): number {
+  return w.budget > 0 ? Math.max(0, Math.min(1, w.weekRemaining / w.budget)) : 0;
+}
+
+export function beaverMood(s: AppState, now: Date): Mood {
+  const w = weekStatus(s, now);
+  const water = weekShare(w);
+  if (w.weekRemaining <= 0) return { cls: 'warn', text: t('scBeaverEmpty'), water };
+  if (water < LOW_WATER) return { cls: 'warn', text: t('scBeaverLow'), water };
+  const streak = streakDays(s.txs, bkkDate(now));
+  if (streak >= STREAK_GOAL) return { cls: 'streak smile', text: t('scBeaverStreak', streak), water };
+  return { cls: '', text: t('scBeaverOk', Math.round(water * 100)), water };
+}
+
+/** gain = เครื่องหมายของกำไรรวม; ข้อมูลไม่ครบจะไม่สรุปว่ากำไรหรือขาดทุน */
+export function owlMood({ empty, incomplete, gain }: { empty: boolean; incomplete: boolean; gain: number }): Mood {
+  if (empty) return { cls: '', text: t('scOwlEmpty') };
+  if (incomplete) return { cls: '', text: t('scOwlIncomplete') };
+  return gain < 0 ? { cls: 'calm', text: t('scOwlDown') } : { cls: '', text: t('scOwlOk') };
+}
+
+/** นับเฉพาะประเภทที่ตั้งเพดานไว้ ส่วนที่เกินเพดานไม่ไปชดเชยประเภทอื่น */
+export function squirrelMood(deds: { total: Satang; cap?: Satang }[]): Mood {
+  let used = 0, cap = 0;
+  for (const d of deds) if (d.cap !== undefined && d.cap > 0) { cap += d.cap; used += Math.max(0, Math.min(d.total, d.cap)); }
+  if (cap === 0) return { cls: '', text: t('scSquirrelNoCap'), acorns: 0 };
+  if (used >= cap) return { cls: 'goldon smile', text: t('scSquirrelFull'), acorns: ACORNS };
+  const r = used / cap; // ปัดลงเสมอ: ยังไม่เต็มต้องไม่ดูเหมือนเต็ม
+  return { cls: '', text: t('scSquirrelPart', Math.floor(r * 100)), acorns: Math.floor(r * ACORNS) };
+}

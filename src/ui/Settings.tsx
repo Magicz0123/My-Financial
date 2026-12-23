@@ -8,7 +8,7 @@ import { saveOverride, saveSetting, state, sync, syncError } from '../data/store
 import { strings, t } from './strings';
 import { THEMES, applyTheme, loadTheme, type ThemeId } from './theme';
 
-const THEME_LABEL = { wheat: 'themeWheat', mist: 'themeMist', night: 'themeNight', lavender: 'themeLavender', green: 'themeGreen' } as const;
+const THEME_LABEL = { wheat: 'themeWheat', mist: 'themeMist', night: 'themeNight', lavender: 'themeLavender', green: 'themeGreen', animals: 'themeAnimals' } as const;
 
 const bahtText = (v: number) => String(v / 100).replace(/\.(\d)$/, '.$10');
 
@@ -123,7 +123,7 @@ export function Settings() {
           {THEMES.map((th) => (
             <label class="theme-opt" key={th.id}>
               <input type="radio" name="theme" value={th.id} checked={theme === th.id} onChange={() => { setTheme(th.id); applyTheme(th.id); }} />
-              <span class="theme-sw" aria-hidden="true"><i style={{ background: th.bg }} /><i style={{ background: th.surface }} /><i style={{ background: th.accent }} /></span>
+              <span class="theme-sw" aria-hidden="true">{(th.swatch ?? [th.bg, th.surface, th.accent]).map((c) => <i key={c} style={{ background: c }} />)}</span>
               <span>{t(THEME_LABEL[th.id])}</span>
             </label>
           ))}

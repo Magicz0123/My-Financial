@@ -40,6 +40,37 @@
   --font-body: 'Sarabun', 'Noto Sans Thai', system-ui, sans-serif;
   --font-num: 'Mitr', 'Noto Serif Thai', Georgia, serif;
 }
+/* สีตามสัตว์: ค่าตั้งต้นคือนาก หน้าอื่นทับด้วย data-animal (ตั้งจาก theme.ts ตามหน้าที่เปิด) */
+:root[data-theme="animals"] {
+  --sky: #D3EEF5; --page: #A9D9E3;
+  --bg: #F4F8F9; --surface: #FFFFFF; --ink: #2B3F47; --muted: #51656D; --line: #DCE8EB; --track: #E3EEF1;
+  --accent: #28667A; --on-accent: #FFFFFF; --wheat: #F2CC8F; --over: #A8482B; --warn: #855607; --good: #1F7A4F;
+  --strip-1: #D3EEF5; --strip-2: #8CCBE0; --strip-3: #4A90A4;
+  --cat-1: #4A90A4; --cat-2: #C98A2E; --cat-3: #8D6E63; --cat-other: #A3B2B7;
+  --font-body: 'Fredoka', 'Mitr', 'Noto Sans Thai', system-ui, sans-serif;
+  --font-num: 'Fredoka', 'Mitr', 'Noto Sans Thai', system-ui, sans-serif;
+}
+:root[data-theme="animals"][data-animal="beaver"] {
+  --sky: #DDEBDD; --page: #B9D3BC;
+  --bg: #F4F7F5; --surface: #FFFFFF; --ink: #2C3A30; --muted: #53635A; --line: #DFE8E1; --track: #E5EDE7;
+  --accent: #3F6E4D; --wheat: #D9B48A;
+  --strip-1: #DDEBDD; --strip-2: #A47148; --strip-3: #4A7C59;
+  --cat-1: #4A7C59; --cat-2: #A47148; --cat-3: #E07A5F; --cat-other: #A9B5AC;
+}
+:root[data-theme="animals"][data-animal="owl"] {
+  --sky: #171D2E; --page: #121829;
+  --bg: #1E2538; --surface: #2A334B; --ink: #E9EEF8; --muted: #B0BBD2; --line: #3A4562; --track: #3A4562;
+  --accent: #A9C2EC; --on-accent: #171D2E; --wheat: #D4AF37; --over: #F3B49F; --warn: #E8C766; --good: #8FD9B0;
+  --strip-1: #2F3E63; --strip-2: #5C80BC; --strip-3: #D4AF37;
+  --cat-1: #5C80BC; --cat-2: #D4AF37; --cat-3: #8FBFB0; --cat-other: #7C88A3;
+}
+:root[data-theme="animals"][data-animal="squirrel"] {
+  --sky: #F9E2D2; --page: #EFC7B0;
+  --bg: #FDF6F0; --surface: #FFFFFF; --ink: #4A2F22; --muted: #75574A; --line: #F1E0D4; --track: #F6E8DE;
+  --accent: #A04A2B; --wheat: #E3B98F;
+  --strip-1: #F9E2D2; --strip-2: #D9A05B; --strip-3: #C86D51;
+  --cat-1: #C86D51; --cat-2: #8C583A; --cat-3: #7A9A6B; --cat-other: #B9A598;
+}
 * { box-sizing: border-box; }
 html, body { margin: 0; background: var(--bg); color: var(--ink); font-family: var(--font-body); font-size: 16px; line-height: 1.5; }
 .page { max-width: 480px; margin: 0 auto; padding: 20px 20px 112px; }
@@ -165,7 +196,7 @@ select.chip, input.chip { padding-right: 10px; }
 
 /* พิมพ์ / บันทึก PDF: สีสว่างเสมอ ไม่ว่าธีมไหน ซ่อนปุ่มและตัวเลือก */
 @media print {
-  :root, :root[data-theme] {
+  :root, :root[data-theme], :root[data-theme][data-animal] {
     --bg: #fff; --surface: #fff; --ink: #000; --muted: #333; --line: #bbb; --track: #ddd;
     --accent: #000; --on-accent: #fff; --warn: #5a3d00; --over: #7a2a00; --good: #0a5a30;
   }

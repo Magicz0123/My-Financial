@@ -4,7 +4,11 @@ import { bkkDate } from '../core/time';
 import type { AppState, Tx } from '../core/types';
 import { newId, save, saveTx, state } from '../data/store';
 import { EDITABLE_KINDS } from './QuickAdd';
+import { AnimalScene } from './AnimalScene';
+import { Icon } from './Icon';
 import { navigate } from './router';
+import { beaverMood } from './sceneMood';
+import { theme } from './theme';
 import { strings, t } from './strings';
 
 const bahtText = (v: number) => String(v / 100).replace(/\.(\d)$/, '.$10');
@@ -95,6 +99,7 @@ export function Transactions() {
         <h1 class="title">{t('txTitle')}</h1>
         <a class="btn-quiet" href="#/" aria-label={t('txClose')}>✕</a>
       </div>
+      <AnimalScene animal="beaver" mood={beaverMood(s, new Date())} />
       {orphans.length > 0 && (
         <section class="qa-panel" role="alert">
           <p class="error">{t('txPendingErr')}</p>
@@ -158,6 +163,7 @@ export function Transactions() {
         </section>
       ))}
       <p><a class="btn-quiet" href="#/">{t('backHome')}</a></p>
+      {theme.value === 'animals' && <button type="button" class="fab" aria-label={t('addTx')} onClick={() => navigate('#/add')}><Icon name="plus" /></button>}
     </main>
   );
 }

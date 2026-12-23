@@ -150,13 +150,16 @@ describe('Settings', () => {
     delete document.documentElement.dataset.theme;
     const { getByRole, getByLabelText } = render(<Settings />);
     const group = getByRole('radiogroup', { name: 'ธีม' });
-    expect(group.querySelectorAll('input[type="radio"]')).toHaveLength(5);
+    expect(group.querySelectorAll('input[type="radio"]')).toHaveLength(6);
     expect((getByLabelText('ป่าและทุ่งข้าวสาลี') as HTMLInputElement).checked).toBe(true);
     fireEvent.click(getByLabelText('กลางคืน'));
     expect(document.documentElement.dataset.theme).toBe('night');
     expect(localStorage.getItem('fin.theme')).toBe('night');
     expect((document.querySelector('meta[name="theme-color"]') as HTMLMetaElement).content).toBe('#1F2326');
     expect((getByLabelText('กลางคืน') as HTMLInputElement).checked).toBe(true);
+    fireEvent.click(getByLabelText('สีตามสัตว์ (เปลี่ยนตามหน้า)'));
+    expect(document.documentElement.dataset.theme).toBe('animals');
+    expect(localStorage.getItem('fin.theme')).toBe('animals');
   });
 
   it('saves deduction caps in satang; empty removes the cap', async () => {

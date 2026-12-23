@@ -8,6 +8,8 @@ import { taxYear, type Remittance, type TaxYear as TaxYearData } from '../stocks
 import type { Q } from '../stocks/types';
 import { csvFilename, downloadCsv, taxCsvRows, toCsv } from './export';
 import { Fig } from './Portfolio';
+import { AnimalScene } from './AnimalScene';
+import { squirrelMood } from './sceneMood';
 import { strings, t } from './strings';
 import { baht, signedBaht, thaiShort } from './stockFmt';
 
@@ -101,6 +103,7 @@ export function TaxYear() {
   const ty: TaxYearData = taxYear(ledger.value, events, year, m, method);
   const methodLabel = `${t(method === 'fifo' ? 'pfMethodNoteFifo' : 'pfMethodNoteAvg')} · ${t('pfMethodChange')}`;
   const deds = deductionsYear(s?.txs ?? [], cats, s?.settings.deductionCaps ?? {}, year, m);
+  const yearDeds = m ? deductionsYear(s?.txs ?? [], cats, s?.settings.deductionCaps ?? {}, year) : deds; // เพดานเป็นรายปี
   const dateOf = (id: string) => { const e = events.find((x) => x.id === id); return e ? thaiShort(e.date) : id; };
   const heading = m ? t('tx2HeadMonth', strings.monthShort[m - 1], year) : t('tx2HeadYear', year);
 
@@ -118,6 +121,7 @@ export function TaxYear() {
         <h1 class="title">{t('tx2Title')}</h1>
         <a class="btn-quiet no-print" href="#/stocks" aria-label={t('tx2Back')}>✕</a>
       </div>
+      <AnimalScene animal="squirrel" mood={squirrelMood(yearDeds)} />
       <p class="muted small tax-disclaimer" role="note">{t('tx2Disclaimer')}</p>
 
       <div class="qa-panel no-print">

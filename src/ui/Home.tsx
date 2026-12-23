@@ -6,9 +6,13 @@ import type { AppState, Tx } from '../core/types';
 import { weekStatus } from '../core/week';
 import { getConfig } from '../data/api';
 import { online, outboxCount, state, stockInbox, syncError } from '../data/store';
+import { AnimalScene } from './AnimalScene';
+import { CardIcon, Icon } from './Icon';
 import { navigate } from './router';
+import { otterMood, weekShare } from './sceneMood';
 import { configVersion, Setup } from './Setup';
 import { strings, t } from './strings';
+import { theme } from './theme';
 
 function FieldStrip() {
   return (
@@ -59,16 +63,23 @@ export function Home() {
   const stockReview = stockInbox.value.filter((x) => x.status === 'review').length;
   const todays = s.txs.filter((x) => x.date === today && !x.deleted);
   const over = w.shown < 0;
+  const animals = theme.value === 'animals';
   const firstMonth = Number(firstMonthKey(s.settings.startDate).slice(5, 7));
 
   return (
     <main class="page home">
-      <SyncStatus />
+      {animals ? (
+        <div class="home-bar">
+          <span>{thaiDate(today)}</span>
+          <SyncStatus />
+          <a class="ib" href="#/settings" aria-label={t('menuSettings')}><Icon name="gear" /></a>
+        </div>
+      ) : <SyncStatus />}
 
       {notStarted ? (
         <section class="hero" aria-labelledby="hero-label">
           <p id="hero-label" class="hero-label">{t('homeStarts', thaiDate(s.settings.startDate))}</p>
-          <FieldStrip />
+          {animals ? <AnimalScene animal="otter" mood={{ cls: 'm-green', text: t('homeStartsLine') }} /> : <FieldStrip />}
           <p class="hero-week">{t('homeStartsLine')}</p>
         </section>
       ) : (
@@ -76,18 +87,24 @@ export function Home() {
         <p id="hero-label" class="hero-label">{t('todayLeft')}</p>
         <p class={`hero-num ${over ? 'is-over' : w.color === 'orange' ? 'is-warn' : ''}`} data-testid="shown">{formatBaht(w.shown)}</p>
         <p class="hero-line">{over ? t('overLine', formatBaht(-w.shown)) : t('todayLine', formatBaht(w.spentToday), formatBaht(w.todayBudget))}</p>
-        <FieldStrip />
-        <p class="hero-week">{t('weekLeft', formatBaht(w.weekRemaining), w.daysLeft)}</p>
+        {animals && <p class={`pill pill-${w.color}`}>{t(w.color === 'red' ? 'pillOver' : w.color === 'orange' ? 'pillLow' : 'pillOk')}</p>}
+        {animals ? <AnimalScene animal="otter" mood={otterMood(w.color)} /> : <FieldStrip />}
+        {animals ? (
+          <div class="week-card">
+            <p>{t('weekLeft', formatBaht(w.weekRemaining), w.daysLeft)}</p>
+            <div class={`meter meter-${w.color}`} aria-hidden="true" style={{ '--left': String(weekShare(w)) }}><i /></div>
+          </div>
+        ) : <p class="hero-week">{t('weekLeft', formatBaht(w.weekRemaining), w.daysLeft)}</p>}
       </section>
       )}
 
       <section class="cards">
         {(owedToMe > 0 || iOwe > 0) && (
-          <a class="card" href="#/friends"><span aria-hidden="true">👥</span><span>{t('friendsCard', formatBaht(owedToMe), formatBaht(iOwe))}</span></a>
+          <a class="card" href="#/friends"><CardIcon emoji="👥" name="users" /><span>{t('friendsCard', formatBaht(owedToMe), formatBaht(iOwe))}</span></a>
         )}
         {m.unpaid.length > 0 && (
           <a class="card card-col" href="#/bills">
-            <span><span aria-hidden="true">📅 </span>{t('billsCard', m.unpaid.length, formatBaht(m.billsUnpaidEstimate))}</span>
+            <span class="card-head">{animals ? <CardIcon emoji="📅" name="cal" /> : <span aria-hidden="true">📅 </span>}{t('billsCard', m.unpaid.length, formatBaht(m.billsUnpaidEstimate))}</span>
             {m.unpaid.slice(0, 3).map((b) => (
               <span class="muted small" key={b.id}>{t('billRow', b.name, formatBaht(b.estimate), dueText(b.dueDay, today))}</span>
             ))}
@@ -95,15 +112,15 @@ export function Home() {
         )}
         {!notStarted && (
           <div class="card">
-            <span aria-hidden="true">💼</span>
+            <CardIcon emoji="💼" name="case" />
             <span>{m.started ? t('salaryLeft', formatBaht(m.remaining)) : t('salaryNotStarted', `1 ${strings.monthShort[firstMonth - 1]}`)}</span>
           </div>
         )}
         {pending > 0 && (
-          <a class="card" href="#/pending"><span aria-hidden="true">📥</span><span>{t('pendingCard', pending)}</span></a>
+          <a class="card" href="#/pending"><CardIcon emoji="📥" name="inbox" /><span>{t('pendingCard', pending)}</span></a>
         )}
         {stockReview > 0 && (
-          <a class="card" href="#/stocks/inbox"><span aria-hidden="true">📈</span><span>{t('siCard', stockReview)}</span></a>
+          <a class="card" href="#/stocks/inbox"><CardIcon emoji="📈" name="chart" /><span>{t('siCard', stockReview)}</span></a>
         )}
       </section>
 
@@ -124,15 +141,16 @@ export function Home() {
       </section>
 
       <nav class="cards" aria-label={t('menuTitle')}>
-        <a class="card" href="#/tx"><span aria-hidden="true">🧾</span><span>{t('menuTx')}</span></a>
-        <a class="card" href="#/wallets"><span aria-hidden="true">👛</span><span>{t('menuWallets')}</span></a>
-        <a class="card" href="#/categories"><span aria-hidden="true">🏷️</span><span>{t('menuCategories')}</span></a>
-        <a class="card" href="#/stocks"><span aria-hidden="true">📈</span><span>{t('menuStocks')}</span></a>
-        <a class="card" href="#/summary"><span aria-hidden="true">📊</span><span>{t('menuSummary')}</span></a>
-        <a class="card" href="#/settings"><span aria-hidden="true">⚙️</span><span>{t('menuSettings')}</span></a>
+        {/* ธีมสีตามสัตว์: รายการ หุ้น สรุป อยู่ในแถบเมนูล่าง ตั้งค่าอยู่มุมบน */}
+        {!animals && <a class="card" href="#/tx"><CardIcon emoji="🧾" name="list" /><span>{t('menuTx')}</span></a>}
+        <a class="card" href="#/wallets"><CardIcon emoji="👛" name="wallet" /><span>{t('menuWallets')}</span></a>
+        <a class="card" href="#/categories"><CardIcon emoji="🏷️" name="tag" /><span>{t('menuCategories')}</span></a>
+        {!animals && <a class="card" href="#/stocks"><CardIcon emoji="📈" name="chart" /><span>{t('menuStocks')}</span></a>}
+        {!animals && <a class="card" href="#/summary"><CardIcon emoji="📊" name="bars" /><span>{t('menuSummary')}</span></a>}
+        {!animals && <a class="card" href="#/settings"><CardIcon emoji="⚙️" name="gear" /><span>{t('menuSettings')}</span></a>}
       </nav>
 
-      <button type="button" class="fab" aria-label={t('addTx')} onClick={() => navigate('#/add')}>+</button>
+      <button type="button" class="fab" aria-label={t('addTx')} onClick={() => navigate('#/add')}>{animals ? <Icon name="plus" /> : '+'}</button>
     </main>
   );
 }

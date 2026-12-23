@@ -15,6 +15,7 @@ import { TaxYear } from './TaxYear';
 import { Summary } from './Summary';
 import { Settings } from './Settings';
 import { t } from './strings';
+import { TabBar } from './TabBar';
 import { Transactions } from './Transactions';
 import { Wallets } from './Wallets';
 
@@ -25,6 +26,10 @@ export function App() {
     return () => { if (typeof stop === 'function') stop(); };
   }, []);
 
+  return <><Page /><TabBar /></>;
+}
+
+function Page() {
   // ฐานข้อมูลอัปเกรดไม่ได้เพราะแอพเปิดค้างอยู่ที่อื่น: บอกผู้ใช้แทนการค้างหน้าโหลด
   if (dbBlocked.value && !state.value) return <main class="page"><p class="error" role="alert">{t('dbBlocked')}</p></main>;
   if (route.value === '#/' || route.value === '') return <Home />;

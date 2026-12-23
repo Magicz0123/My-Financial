@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { THEMES, applyTheme, initTheme, loadTheme } from './theme';
+import { route } from './router';
+import { ANIMALS, SKIES, THEMES, animalFor, applyTheme, initTheme, loadTheme } from './theme';
 
 function stubStorage(init: Record<string, string> = {}) {
   const mem = new Map<string, string>(Object.entries(init));
@@ -11,6 +12,8 @@ const meta = () => document.querySelector('meta[name="theme-color"]') as HTMLMet
 beforeEach(() => {
   vi.unstubAllGlobals();
   delete document.documentElement.dataset.theme;
+  delete document.documentElement.dataset.animal;
+  route.value = '#/';
   document.head.innerHTML = '<meta name="theme-color" content="#F5EEDF">';
 });
 
@@ -45,13 +48,45 @@ describe('theme startup', () => {
   });
 });
 
+describe('animals theme', () => {
+  const root = document.documentElement;
+  it.each([
+    ['#/', 'otter'], ['', 'otter'], ['#/wallets', 'otter'], ['#/settings', 'otter'], ['#/bills', 'otter'],
+    ['#/tx', 'beaver'], ['#/add', 'beaver'], ['#/add?edit=1', 'beaver'], ['#/categories', 'beaver'],
+    ['#/stocks', 'owl'], ['#/stocks/new', 'owl'], ['#/stocks/edit/a', 'owl'], ['#/stocks/inbox', 'owl'], ['#/summary', 'owl'],
+    ['#/stocks/tax', 'squirrel'],
+  ])('%s → %s', (path, animal) => expect(animalFor(path)).toBe(animal));
+
+  it('follows the route while the animals theme is on, theme-color included', () => {
+    stubStorage({ 'fin.theme': 'animals' });
+    initTheme();
+    expect([root.dataset.theme, root.dataset.animal, meta().content]).toEqual(['animals', 'otter', SKIES.otter]);
+    route.value = '#/stocks';
+    expect([root.dataset.animal, meta().content]).toEqual(['owl', SKIES.owl]);
+  });
+  it('leaves the original themes alone when the route changes', () => {
+    stubStorage({ 'fin.theme': 'night' });
+    initTheme();
+    route.value = '#/stocks';
+    expect(root.dataset.animal).toBeUndefined();
+    expect(meta().content).toBe('#1F2326');
+  });
+  it('switching back to an original theme removes the animal', () => {
+    stubStorage({ 'fin.theme': 'animals' });
+    initTheme();
+    applyTheme('mist');
+    route.value = '#/tx';
+    expect([root.dataset.theme, root.dataset.animal, meta().content]).toEqual(['mist', undefined, '#EEF1F4']);
+  });
+});
+
 // ---- contrast: อ่านโทเคนจาก styles.css ตรง ๆ ----
 // vitest ทำ CSS เป็นค่าว่าง (?raw ก็เช่นกัน) และโปรเจกต์ไม่มี @types/node จึงโหลด fs แบบไม่ตรวจชนิด
 // @ts-ignore
 const { readFileSync } = (await import('node:fs')) as { readFileSync: (p: string, e: string) => string };
 const css = readFileSync('src/ui/styles.css', 'utf8');
-function tokens(id: string): Record<string, string> {
-  const re = id === 'wheat' ? /:root\s*\{([^}]*)\}/ : new RegExp(`:root\\[data-theme="${id}"\\]\\s*\\{([^}]*)\\}`);
+function tokens(id: string, animal?: string): Record<string, string> {
+  const re = animal ? new RegExp(`:root\\[data-theme="${id}"\\]\\[data-animal="${animal}"\\]\\s*\\{([^}]*)\\}`) : id === 'wheat' ? /:root\s*\{([^}]*)\}/ : new RegExp(`:root\\[data-theme="${id}"\\]\\s*\\{([^}]*)\\}`);
   const m = css.match(re);
   if (!m) throw new Error('no block for ' + id);
   const out: Record<string, string> = {};
@@ -65,8 +100,11 @@ const lum = (hex: string) => {
 const ratio = (a: string, b: string) => { const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p); return (x + 0.05) / (y + 0.05); };
 
 describe('theme tokens', () => {
-  it('has five themes with wheat first', () => {
-    expect(THEMES.map((x) => x.id)).toEqual(['wheat', 'mist', 'night', 'lavender', 'green']);
+  it('keeps the five original themes and adds animals last', () => {
+    expect(THEMES.map((x) => x.id)).toEqual(['wheat', 'mist', 'night', 'lavender', 'green', 'animals']);
+  });
+  it('print colours outrank the per-animal colours', () => {
+    expect(css.slice(css.indexOf('@media print'))).toMatch(/:root\[data-theme\]\[data-animal\]\s*\{[^}]*--bg: #fff/);
   });
   for (const th of THEMES) {
     describe(th.id, () => {
@@ -78,6 +116,19 @@ describe('theme tokens', () => {
       for (const [fg, bg] of [['--ink', '--bg'], ['--ink', '--surface'], ['--muted', '--bg'], ['--muted', '--surface'], ['--muted', '--track'], ['--on-accent', '--accent'], ['--accent', '--bg'], ['--accent', '--surface']] as const) {
         it(`${fg} on ${bg} ≥ 4.5`, () => expect(ratio(tk[fg], tk[bg])).toBeGreaterThanOrEqual(4.5));
       }
+    });
+  }
+  for (const [animal, bg] of Object.entries(ANIMALS)) {
+    describe(`animals/${animal}`, () => {
+      const tk = { ...tokens('animals'), ...(animal === 'otter' ? {} : tokens('animals', animal)) };
+      it('theme-color matches --bg', () => expect(bg.toLowerCase()).toBe(tk['--bg'].toLowerCase()));
+      for (const fg of ['--ink', '--muted', '--accent', '--good', '--warn', '--over']) for (const on of ['--bg', '--surface']) {
+        it(`${fg} on ${on} ≥ 4.5`, () => expect(ratio(tk[fg], tk[on])).toBeGreaterThanOrEqual(4.5));
+      }
+      it('phone status bar colour matches --sky', () => expect(SKIES[animal as keyof typeof SKIES].toLowerCase()).toBe(tk['--sky'].toLowerCase()));
+      for (const fg of ['--ink', '--muted', '--accent', '--warn', '--over']) it(`${fg} on --sky ≥ 4.5`, () => expect(ratio(tk[fg], tk['--sky'])).toBeGreaterThanOrEqual(4.5));
+      it('--muted on --track ≥ 4.5', () => expect(ratio(tk['--muted'], tk['--track'])).toBeGreaterThanOrEqual(4.5));
+      it('--on-accent on --accent ≥ 4.5', () => expect(ratio(tk['--on-accent'], tk['--accent'])).toBeGreaterThanOrEqual(4.5));
     });
   }
   it('wheat strip stays visually unchanged', () => {

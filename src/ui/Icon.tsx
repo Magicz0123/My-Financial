@@ -1,0 +1,28 @@
+import { theme } from './theme';
+
+/* ไอคอนเส้นจาก mockup */
+const PATHS = {
+  home: 'M4 11l8-7 8 7v8a1 1 0 0 1-1 1h-4v-6H9v6H5a1 1 0 0 1-1-1z',
+  list: 'M6 3h12v18l-3-2-3 2-3-2-3 2zM9 8h6M9 12h6',
+  chart: 'M4 19h16M6 15l4-5 4 3 5-7',
+  bars: 'M4 20h16M7 20v-7M12 20V5M17 20v-11',
+  acorn: 'M5 10a7 5 0 0 1 14 0zM7 10c0 6 3 8 5 10 2-2 5-4 5-10M12 5V3',
+  plus: 'M12 5v14M5 12h14',
+  gear: 'M4 7h10M18 7h2M4 17h2M10 17h10M16 5v4M8 15v4',
+  users: 'M9 11a3 3 0 1 0 0-6 3 3 0 0 0 0 6M3 20a6 6 0 0 1 12 0M16 5a3 3 0 0 1 0 6M18 14a6 6 0 0 1 3 6',
+  cal: 'M5 6h14v14H5zM5 11h14M9 3v4M15 3v4',
+  case: 'M4 8h16v11H4zM9 8V5h6v3',
+  inbox: 'M4 13l3-8h10l3 8v6H4zM4 13h5l1 3h4l1-3h5',
+  wallet: 'M4 7h15v12H4zM4 7l11-3v3M19 11h-5v4h5',
+  tag: 'M4 4h8l8 8-8 8-8-8zM8 8h.01',
+} as const;
+export type IconName = keyof typeof PATHS;
+
+export function Icon({ name }: { name: IconName }) {
+  return <svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d={PATHS[name]} /></svg>;
+}
+
+/** ธีมเดิมใช้อีโมจิเหมือนเดิม ธีมสีตามสัตว์ใช้ไอคอนเส้น */
+export function CardIcon({ emoji, name }: { emoji: string; name: IconName }) {
+  return theme.value === 'animals' ? <span class="dot" aria-hidden="true"><Icon name={name} /></span> : <span aria-hidden="true">{emoji}</span>;
+}

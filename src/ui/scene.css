@@ -1,0 +1,76 @@
+/* ฉากสัตว์ (เฉพาะธีมสีตามสัตว์) — ท่าทางตรงกับ mockups/my-financial-mascots.html */
+.scene { position: relative; aspect-ratio: 390 / 262; margin: 12px 0; border-radius: var(--r-card); overflow: hidden; background: var(--strip-1); }
+.scene[data-animal-scene="beaver"] { aspect-ratio: 390 / 256; }
+.scene[data-animal-scene="owl"], .scene[data-animal-scene="squirrel"] { aspect-ratio: 390 / 250; }
+.scene-art svg { position: absolute; inset: 0; width: 100%; height: 100%; display: block; overflow: hidden; }
+.scene .bgs { will-change: transform; }
+.scene-say { position: absolute; left: 12px; top: 10px; max-width: 56%; margin: 0; padding: 8px 12px; border-radius: 16px 16px 16px 5px; background: #fff; color: #2B3F47; font-size: 14px; line-height: 1.4; text-align: left; box-shadow: 0 4px 14px rgba(30, 60, 70, .14); }
+.scene[data-animal-scene="owl"] .scene-say, .scene[data-animal-scene="squirrel"] .scene-say { max-width: 43%; padding: 8px 10px; } /* ไม่บังหู */
+.scene .lvl { transform: translateY(calc(var(--drop, 0) * 92px)); }
+.scene .bob { animation:sc-bob 3.6s ease-in-out infinite }
+.scene .pad1 { transform-origin:114px 162px;animation:sc-paddle 2.6s ease-in-out infinite }
+.scene .pad2 { transform-origin:134px 160px;animation:sc-paddle 2.6s -1.3s ease-in-out infinite }
+.scene .tailw { transform-origin:108px 170px;animation:sc-paddle 3.4s ease-in-out infinite }
+.scene .w1 { animation:sc-flow 9s linear infinite }
+.scene .w2 { animation:sc-flow 14s linear infinite reverse }
+.scene .eyes { transform-box:fill-box;transform-origin:50% 50%;animation:sc-blink 4.6s infinite }
+.scene .breathe { animation:sc-breathe 3.2s ease-in-out infinite }
+.scene .sway { animation:sc-sway 4s ease-in-out infinite }
+@keyframes sc-bob{50%{transform:translateY(5px) rotate(.8deg)}}
+@keyframes sc-paddle{50%{transform:rotate(-14deg)}}
+@keyframes sc-flow{to{transform:translateX(-390px)}}
+@keyframes sc-blink{0%,94%,100%{transform:none}97%{transform:scaleY(.08)}}
+@keyframes sc-slowblink{0%,55%,100%{transform:none}70%,80%{transform:scaleY(.12)}}
+@keyframes sc-breathe{50%{transform:scale(1.015,.985)}}
+@keyframes sc-sway{50%{transform:rotate(4deg)}}
+.scene .stone { transition:transform .4s }
+.scene .arm { transition:transform .4s }
+.scene .arm1 { transform-origin:250px 158px }
+.scene .arm2 { transform-origin:246px 172px }
+.scene .puff { transform-box:fill-box;transform-origin:50% 50%;transform:scale(0);transition:transform .35s }
+.scene .rip { opacity:0;transform-box:fill-box;transform-origin:50% 50% }
+.scene .bubl { opacity:0 }
+.scene.m-green .stone { animation:sc-jug 1.9s ease-in-out infinite }
+.scene.m-green .arm1 { animation:sc-jarm 1.9s ease-in-out infinite }
+.scene.m-green .arm2 { animation:sc-jarm 1.9s -.95s ease-in-out infinite }
+.scene.m-green .bubl { animation:sc-up 4s ease-in infinite }
+.scene.m-green .bubl.b2 { animation-delay:-1.4s }
+.scene.m-green .bubl.b3 { animation-delay:-2.7s }
+.scene.m-amber .stone { transform:translate(24px,12px) }
+.scene.m-amber .arm1 { transform:rotate(-26deg) }
+.scene.m-amber .arm2 { transform:rotate(12deg) }
+.scene.m-amber .eyes { animation:sc-slowblink 3.6s infinite }
+.scene.m-over .puff { transform:none }
+.scene.m-over .stone { transform:translate(-14px,14px) }
+.scene.m-over .arm1 { animation:sc-reach 2.4s ease-in-out infinite }
+.scene.m-over .arm2 { animation:sc-slap 1.2s ease-in-out infinite }
+.scene.m-over .rip { animation:sc-rip 1.2s ease-out infinite }
+@keyframes sc-jug{0%,100%{transform:none}25%{transform:translate(-14px,-52px)}50%{transform:translate(-34px,2px)}75%{transform:translate(-18px,-40px)}}
+@keyframes sc-jarm{50%{transform:rotate(10deg)}}
+@keyframes sc-up{0%{opacity:0;transform:none}25%{opacity:.9}100%{opacity:0;transform:translateY(-74px)}}
+@keyframes sc-slap{0%,100%{transform:rotate(-46deg)}50%{transform:rotate(-26deg)}}
+@keyframes sc-reach{0%,100%{transform:rotate(34deg) scale(1.05)}50%{transform:rotate(22deg) scale(1.3)}}
+@keyframes sc-rip{0%{opacity:.9;transform:scale(.2)}100%{opacity:0;transform:scale(1.4)}}
+.scene .hid { opacity:0 }
+.scene.goldon .gold { opacity:1 }
+.scene.leafon .leaf { opacity:1 }
+.scene .leaf, .scene .gold, .scene .hap, .scene .eo { transition:opacity .2s }
+.scene .hap { opacity:0 }
+.scene.smile .hap { opacity:1 }
+.scene.smile .eo { opacity:0 }
+.scene .lvl { transition:transform .5s ease-in-out }
+.scene .hat { opacity:0;transform:translateY(-34px);transition:.35s cubic-bezier(.3,1.4,.5,1) }
+.scene .bflag { opacity:0;transform-origin:36px -52px }
+.scene.warn .hat { opacity:1;transform:none }
+.scene.warn .bflag { opacity:1;animation:sc-wavef 1s ease-in-out infinite }
+@keyframes sc-wavef{0%,100%{transform:rotate(-10deg)}50%{transform:rotate(16deg)}}
+.scene .dflag { opacity:0;transform:translateY(-26px);transition:.4s cubic-bezier(.3,1.4,.5,1) }
+.scene.streak .dflag { opacity:1;transform:none }
+.scene .wl { transform-origin:-38px -82px;transition:transform .8s ease-in-out }
+.scene .wr { transform-origin:38px -82px;transition:transform .8s ease-in-out }
+.scene.calm .wl { transform:rotate(62deg) scale(1.3) }
+.scene.calm .wr { transform:rotate(-62deg) scale(1.3) }
+.scene .tw { animation:sc-tw 3s ease-in-out infinite }
+@keyframes sc-tw{50%{opacity:.25}}
+.scene.away * { animation-play-state: paused !important; }
+@media (prefers-reduced-motion: reduce) { .scene * { animation: none !important; transition: none !important; } }
