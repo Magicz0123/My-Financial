@@ -25,6 +25,9 @@ describe('streakDays', () => {
     expect(streakDays([tx('2026-12-21'), tx('2026-12-20'), tx('2026-12-19'), tx('2026-12-17')], '2026-12-21')).toBe(3);
     expect(streakDays([tx('2026-12-21'), tx('2026-12-20', { deleted: true })], '2026-12-21')).toBe(1);
   });
+  it('a closed day without spending keeps the row of days going', () => {
+    expect(streakDays([tx('2026-12-21'), tx('2026-12-19')], '2026-12-21', ['2026-12-20'])).toBe(3);
+  });
   it('keeps yesterday’s streak while today has nothing yet', () => {
     expect(streakDays([tx('2026-12-20'), tx('2026-12-19')], '2026-12-21')).toBe(2);
     expect(streakDays([tx('2026-12-19')], '2026-12-21')).toBe(0);

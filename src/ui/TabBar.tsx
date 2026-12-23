@@ -9,7 +9,7 @@ import { theme } from './theme';
 const isForm = (p: string) => /^#\/(add($|\?)|stocks\/(new$|edit\/))/.test(p);
 
 /** หน้าย่อยของพอร์ตและเป้าหมายยังนับเป็นแท็บเดิม */
-const tabOf = (p: string) => (/^#\/stocks\/(gain$|history$|hold\/)/.test(p) ? '#/stocks' : p === '#/goal/edit' ? '#/goal' : /^#\/budget($|\/)/.test(p) ? '#/tx' : p);
+const tabOf = (p: string) => (/^#\/stocks\/(gain$|history$|hold\/)/.test(p) ? '#/stocks' : p === '#/goal/edit' ? '#/goal' : /^#\/budget($|\/)/.test(p) ? '#/tx' : /^#\/close($|\/)/.test(p) ? '#/' : p);
 
 /** เมนูล่าง เฉพาะธีมสีตามสัตว์ (ธีมเดิมใช้เมนูในหน้าแรก) หน้าฟอร์มไม่แสดง เพื่อไม่ให้กดพลาดระหว่างกรอก */
 export function TabBar() {

@@ -258,6 +258,36 @@ details[open] > .alert .ic:last-child { transform: rotate(90deg); }
 .spend-list button[aria-pressed="true"] { background: var(--track); }
 .spend-list i { width: 12px; height: 12px; flex: none; border-radius: 4px; }
 
+/* ปิดวัน */
+.close-card { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 68px; margin: 12px 0 0; padding: 12px 16px; border: 0; border-radius: var(--r-card); background: var(--surface); color: var(--ink); font: inherit; text-align: left; text-decoration: none; cursor: pointer; }
+.close-card > span:nth-child(2) { flex: 1; min-width: 0; }
+.close-card small { display: block; font-size: 14px; color: var(--muted); }
+.close-card > .ic { width: 18px; }
+.close-card.go { background: var(--accent); color: var(--on-accent); }
+.close-card.go small { color: inherit; }
+.close-card.go .dot { background: var(--on-accent); }
+.day-rows { list-style: none; margin: 0; padding: 0; }
+.day-rows li { display: flex; justify-content: space-between; gap: 12px; padding: 8px 0; overflow-wrap: anywhere; }
+.day-rows li + li { border-top: 1px solid var(--line); }
+.day-rows small { display: block; font-size: 14px; color: var(--muted); }
+.panel .qa-cat { background: var(--bg); }
+.cd-full { display: inline-flex; align-items: center; min-height: var(--tap); color: var(--accent); }
+.cash { display: grid; gap: 8px; }
+.cash .bg-presets { margin: 0; }
+.cash [aria-pressed="true"] { border-color: var(--accent); background: var(--track); }
+.fig2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; text-align: center; }
+.fig2 span { display: block; font-size: 14px; color: var(--muted); }
+.fig2 b { font-family: var(--font-num); font-size: 28px; font-weight: 400; color: var(--accent); }
+.fig2 b.t-over { color: var(--over); }
+.panel .cd-mid { text-align: center; }
+.week7 { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; font-size: 13px; text-align: center; color: var(--muted); }
+.week7 i { display: grid; place-items: center; width: 34px; height: 34px; margin: 0 auto 4px; border: 2px dashed var(--line); border-radius: 50%; }
+.week7 .on i { border: 0; background: var(--accent); color: var(--on-accent); }
+.week7 .now { color: var(--ink); font-weight: 500; }
+.week7 .now.on i { animation: pop .5s cubic-bezier(.3, 1.6, .5, 1); }
+@keyframes pop { from { transform: scale(0); } }
+@media (prefers-reduced-motion: reduce) { .week7 i { animation: none !important; } }
+
 /* งบแยกหมวด */
 .bar { display: block; height: 10px; border-radius: 5px; background: var(--track); overflow: hidden; }
 .bar i { display: block; height: 100%; border-radius: 5px; background: var(--accent); }

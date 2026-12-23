@@ -1,3 +1,6 @@
+import { useState } from 'preact/hooks';
+import { closedOf, closeStreak, missedYesterday, tomorrowBudget, withDay } from '../core/closeDay';
+import { effectOf } from '../core/effects';
 import { friendBalances } from '../core/friends';
 import { formatBaht } from '../core/money';
 import { monthStatus } from '../core/month';
@@ -5,8 +8,10 @@ import { bkkDate, firstMonthKey } from '../core/time';
 import type { AppState, Tx } from '../core/types';
 import { weekStatus } from '../core/week';
 import { getConfig } from '../data/api';
-import { online, outboxCount, state, stockInbox, syncError } from '../data/store';
+import { online, outboxCount, saveSetting, state, stockInbox, syncError } from '../data/store';
 import { AnimalScene } from './AnimalScene';
+import { closedHref } from './CloseDay';
+import { flash } from './flash';
 import { CardIcon, Icon } from './Icon';
 import { navigate } from './router';
 import { otterMood, weekShare } from './sceneMood';
@@ -29,7 +34,7 @@ function dueText(dueDay: number, today: string): string {
   return diff > 0 ? t('dueIn', diff) : diff === 0 ? t('dueToday') : t('duePassed');
 }
 
-function txTitle(tx: Tx, s: AppState): string {
+export function txTitle(tx: Tx, s: AppState): string {
   return tx.merchant || s.categories.find((c) => c.id === tx.categoryId)?.name || strings.txKind[tx.kind] || tx.kind;
 }
 
@@ -45,6 +50,33 @@ export function syncText(): string {
 
 function SyncStatus() {
   return <p class="sync" role="status">{syncText()}</p>;
+}
+
+/** ลืมปิดเมื่อวาน: แตะครั้งเดียวปิดย้อนหลัง */
+function MissedDay({ s, day, today }: { s: AppState; day: string; today: string }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const list = s.txs.filter((x) => x.date === day && !x.deleted);
+  const byId = new Map(s.txs.map((x) => [x.id, x]));
+  const spent = list.reduce((a, x) => a + effectOf(x, byId).dashExpense, 0);
+  const close = async () => {
+    setBusy(true); setError('');
+    try {
+      const next = withDay(closedOf(state.value!.settings.closedDays), day, true);
+      await saveSetting('closedDays', next);
+      flash(t('cdMissedDone', closeStreak(next, today)));
+    } catch { setError(t('stErr')); setBusy(false); }
+  };
+  return (
+    <>
+      <button type="button" class="close-card" disabled={busy} onClick={close}>
+        <span class="dot" aria-hidden="true"><Icon name="moon" /></span>
+        <span><span>{t('cdMissed')}</span><small>{t('cdMissedHint', list.length, formatBaht(spent))}</small></span>
+        <Icon name="right" />
+      </button>
+      {error && <p class="error" role="alert">{error}</p>}
+    </>
+  );
 }
 
 export function Home() {
@@ -66,6 +98,8 @@ export function Home() {
   const stockReview = stockInbox.value.filter((x) => x.status === 'review').length;
   const todays = s.txs.filter((x) => x.date === today && !x.deleted);
   const over = w.shown < 0;
+  const closedDays = closedOf(s.settings.closedDays), closed = closedDays.includes(today), streak = closeStreak(closedDays, today);
+  const missed = notStarted ? null : missedYesterday(s, now);
   const animals = theme.value === 'animals';
   const firstMonth = Number(firstMonthKey(s.settings.startDate).slice(5, 7));
 
@@ -91,7 +125,7 @@ export function Home() {
         <p class={`hero-num ${over ? 'is-over' : w.color === 'orange' ? 'is-warn' : ''}`} data-testid="shown">{formatBaht(w.shown)}</p>
         <p class="hero-line">{over ? t('overLine', formatBaht(-w.shown)) : t('todayLine', formatBaht(w.spentToday), formatBaht(w.todayBudget))}</p>
         {animals && <p class={`pill pill-${w.color}`}>{t(w.color === 'red' ? 'pillOver' : w.color === 'orange' ? 'pillLow' : 'pillOk')}</p>}
-        {animals ? <AnimalScene animal="otter" mood={otterMood(w.color)} /> : <FieldStrip />}
+        {animals ? <AnimalScene animal="otter" mood={closed ? { cls: 'm-green smile goldon', text: t('cdSayHome') } : otterMood(w.color)} /> : <FieldStrip />}
         {animals ? (
           <a class="week-card" href="#/budget">
             <p><span>{t('weekLeft', formatBaht(w.weekRemaining), w.daysLeft)}</span><Icon name="right" /></p>
@@ -100,6 +134,15 @@ export function Home() {
         ) : <a class="hero-week" href="#/budget">{t('weekLeft', formatBaht(w.weekRemaining), w.daysLeft)}<Icon name="right" /></a>}
       </section>
       )}
+
+      {!notStarted && (
+        <a class={`close-card ${closed ? '' : 'go'}`} href={closed ? closedHref(streak) : '#/close'}>
+          <span class="dot" aria-hidden="true"><Icon name={closed ? 'check' : 'moon'} /></span>
+          <span>{t(closed ? 'cdDone' : 'cdTitle')}<small>{closed ? t('cdCardDone', streak, formatBaht(tomorrowBudget(s, now))) : t('cdCard', todays.length)}</small></span>
+          <Icon name="right" />
+        </a>
+      )}
+      {missed && <MissedDay key={missed} s={s} day={missed} today={today} />}
 
       <section class="cards">
         {(owedToMe > 0 || iOwe > 0) && (

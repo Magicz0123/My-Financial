@@ -4,6 +4,7 @@ import { dbBlocked, loadLocal, startAutoSync, state, sync } from '../data/store'
 import { Bills } from './Bills';
 import { Budget } from './Budget';
 import { Categories } from './Categories';
+import { CloseDay } from './CloseDay';
 import { CrashGuard } from './CrashGuard';
 import { Flash } from './flash';
 import { Friends } from './Friends';
@@ -61,6 +62,7 @@ function Page() {
     return <StockEventForm key={id} id={id} />;
   }
   if (route.value === '#/budget' || route.value.startsWith('#/budget/')) return <Budget />;
+  if (route.value === '#/close' || route.value.startsWith('#/close/')) return <CloseDay />;
   if (route.value === '#/goal' || route.value === '#/goal/edit') return <Goal />;
   if (route.value === '#/summary') return <Summary />;
   return (

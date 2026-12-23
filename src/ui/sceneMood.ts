@@ -1,3 +1,4 @@
+import { closedOf } from '../core/closeDay';
 import type { GoalStatus } from '../core/goal';
 import { addDays, bkkDate } from '../core/time';
 import type { AppState, DateStr, Satang, Tx } from '../core/types';
@@ -17,9 +18,9 @@ export function otterMood(color: WeekStatus['color']): Mood {
   return { cls: 'm-green', text: t('scOtterOk') };
 }
 
-/** จำนวนวันติดกันที่มีรายการ นับถอยจากวันนี้ (วันนี้ยังไม่จดก็ยังไม่ถือว่าขาด) */
-export function streakDays(txs: Tx[], today: DateStr): number {
-  const days = new Set(txs.filter((x) => !x.deleted).map((x) => x.date));
+/** จำนวนวันติดกันที่มีรายการหรือปิดวันแล้ว (วันที่ไม่ได้ใช้เงินแต่กดปิดวันก็นับ) นับถอยจากวันนี้ (วันนี้ยังไม่จดก็ยังไม่ถือว่าขาด) */
+export function streakDays(txs: Tx[], today: DateStr, closed: DateStr[] = []): number {
+  const days = new Set([...closed, ...txs.filter((x) => !x.deleted).map((x) => x.date)]);
   let d = days.has(today) ? today : addDays(today, -1);
   let n = 0;
   while (days.has(d)) { n++; d = addDays(d, -1); }
@@ -36,7 +37,7 @@ export function beaverMood(s: AppState, now: Date): Mood {
   const water = weekShare(w);
   if (w.weekRemaining <= 0) return { cls: 'warn', text: t('scBeaverEmpty'), water };
   if (water < LOW_WATER) return { cls: 'warn', text: t('scBeaverLow'), water };
-  const streak = streakDays(s.txs, bkkDate(now));
+  const streak = streakDays(s.txs, bkkDate(now), closedOf(s.settings.closedDays));
   if (streak >= STREAK_GOAL) return { cls: 'streak smile', text: t('scBeaverStreak', streak), water };
   return { cls: '', text: t('scBeaverOk', Math.round(water * 100)), water };
 }

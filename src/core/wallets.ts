@@ -1,6 +1,6 @@
 import type { AppState, Satang, Tx } from './types';
 import { effectOf } from './effects';
-import { bkkDate } from './time';
+import { bkkDate, cmpText } from './time';
 
 /** openingBalance + Σ effect.wallet — "รอโอน" ไม่ใช่ tx จึงไม่นับ */
 export function walletBalance(state: AppState, walletId: string): Satang {
@@ -13,6 +13,14 @@ export function walletBalance(state: AppState, walletId: string): Satang {
 /** ยอดใช้ได้จริง: ไม่รวมกระเป๋า savings/extra */
 export function spendableTotal(state: AppState): Satang {
   return state.wallets.filter((w) => w.role === 'normal' && !w.archived).reduce((s, w) => s + walletBalance(state, w.id), 0);
+}
+
+/** กระเป๋าตั้งต้นของรายการใหม่: ใบใช้จ่ายที่ใช้ล่าสุด */
+export function usualWalletId(state: AppState): string | undefined {
+  const wallets = state.wallets.filter((w) => !w.archived);
+  const usable = (id?: string) => wallets.some((w) => w.id === id && w.role === 'normal');
+  const live = state.txs.filter((x) => !x.deleted && usable(x.walletId)).sort((a, b) => cmpText(b.createdAt, a.createdAt));
+  return live[0]?.walletId ?? wallets.find((w) => w.role === 'normal')?.id ?? wallets[0]?.id;
 }
 
 /** ปรับยอดให้ตรงของจริง: amount = ยอดจริง − ยอดในแอพ; เท่ากัน → null */

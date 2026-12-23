@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { equalSplit, friendsByUsage } from '../core/friends';
 import { formatBaht, parseBaht } from '../core/money';
-import { bkkDate, cmpText } from '../core/time';
+import { bkkDate } from '../core/time';
+import { usualWalletId } from '../core/wallets';
 import { budgetWeek } from '../core/catBudget';
-import type { Category, Satang, Split, Tx } from '../core/types';
+import type { AppState, Category, Satang, Split, Tx } from '../core/types';
 import { newId, save, saveTx, state } from '../data/store';
 import { flash } from './flash';
 import { leftText } from './Budget';
@@ -28,6 +29,18 @@ const MODES: [Mode, IconName, 'qaSplit' | 'qaFriendPaid' | 'qaSavingsSpend' | 'q
 ];
 /** ตัวอักษรในวงกลม: พยัญชนะตัวแรก ข้ามสระหน้า (เ แ โ ใ ไ) */
 const initialOf = (name: string) => [...name.replace(/^[เแโใไ]+/, '')][0] ?? '?';
+
+/** หมวดที่แตะได้ตอนจดรายจ่าย (หมวดที่มีหมวดย่อยให้เลือกที่หมวดย่อย) ใช้บ่อยขึ้นก่อน */
+export function expenseCatsByUse(s: AppState): Category[] {
+  const live = s.categories.filter((c) => !c.archived && c.kind === 'expense');
+  const parents = new Set(live.map((c) => c.parentId).filter(Boolean));
+  const uses = new Map<string, number>();
+  for (const x of s.txs) if (!x.deleted && x.categoryId) uses.set(x.categoryId, (uses.get(x.categoryId) ?? 0) + 1);
+  return live.filter((c) => !parents.has(c.id))
+    .map((c, i) => ({ c, i, n: uses.get(c.id) ?? 0 }))
+    .sort((a, b) => b.n - a.n || a.i - b.i)
+    .map((x) => x.c);
+}
 
 export function QuickAdd() {
   const s = state.value;
@@ -64,28 +77,13 @@ export function QuickAdd() {
   const wallets = useMemo(() => (s?.wallets ?? []).filter((w) => !w.archived), [s]);
   const friends = useMemo(() => (s ? friendsByUsage(s) : []), [s]);
 
-  const lastWallet = useMemo(() => {
-    const usable = (id?: string) => wallets.some((w) => w.id === id && w.role === 'normal');
-    const live = (s?.txs ?? []).filter((x) => !x.deleted && usable(x.walletId));
-    live.sort((a, b) => cmpText(b.createdAt, a.createdAt));
-    return live[0]?.walletId ?? wallets.find((w) => w.role === 'normal')?.id ?? wallets[0]?.id;
-  }, [s, wallets]);
-
-  const cats = useMemo(() => {
-    const live = (s?.categories ?? []).filter((c) => !c.archived && c.kind === 'expense');
-    const parents = new Set(live.map((c) => c.parentId).filter(Boolean));
-    const uses = new Map<string, number>();
-    for (const x of s?.txs ?? []) if (!x.deleted && x.categoryId) uses.set(x.categoryId, (uses.get(x.categoryId) ?? 0) + 1);
-    return live.filter((c) => !parents.has(c.id))
-      .map((c, i) => ({ c, i, n: uses.get(c.id) ?? 0 }))
-      .sort((a, b) => b.n - a.n || a.i - b.i)
-      .map((x) => x.c);
-  }, [s]);
+  const lastWallet = useMemo(() => (s ? usualWalletId(s) : undefined), [s]);
+  const cats = useMemo(() => (s ? expenseCatsByUse(s) : []), [s]);
 
   if (!s) return <main class="page"><p class="muted">{t('loading')}</p></main>;
   if (editId && !orig) return <main class="page"><p class="muted">{t('qaNotFound')}</p><a class="btn" href="#/tx">{t('txTitle')}</a></main>;
 
-  const back = orig ? '#/tx' : topupTo ? '#/goal' : '#/';
+  const back = orig ? '#/tx' : topupTo ? '#/goal' : query.get('from') === 'close' ? '#/close' : '#/';
   const amount = parseBaht(amountText);
   const walletId = walletPick && wallets.some((w) => w.id === walletPick) ? walletPick : lastWallet;
   const nameOf = (id: string) => s.friends.find((f) => f.id === id)?.name ?? '';
