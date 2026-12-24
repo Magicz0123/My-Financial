@@ -82,14 +82,14 @@ describe('parseSlip: reference and payee', () => {
 describe('receipt items', () => {
   it('lists the priced lines above the total, without totals, payments or lines that have no name', () => {
     expect(itemsOf(L('ร้านสมมติ', '2 น้ำดื่ม 14.00', 'สบู่ก้อน 45.50 บาท', '12.00', 'รวม 59.50', 'เงินสด 100.00', 'เงินทอน 40.50', 'แต้ม 10.00'), 5950))
-      .toEqual([{ name: '2 น้ำดื่ม', amount: 1400 }, { name: 'สบู่ก้อน', amount: 4550 }]);
+      .toEqual([{ name: 'น้ำดื่ม ×2', amount: 1400 }, { name: 'สบู่ก้อน', amount: 4550 }]);
   });
   it('stops at the subtotal: what follows is a discount, not something bought', () => {
-    expect(itemsOf(L('1 สบู่ 45.00N', '2 บะหมี่ @6.00 12.00', '1 สิทธิ์พิเศษ 0.00N', 'ยอดรวม 57.00', '1 ฟรีสบู่ 7.00', 'ยอดสุทธิ 50.00'), 5000)).toEqual([{ name: '1 สบู่', amount: 4500 }, { name: '2 บะหมี่', amount: 1200 }]);
+    expect(itemsOf(L('1 สบู่ 45.00N', '2 บะหมี่ @6.00 12.00', '1 สิทธิ์พิเศษ 0.00N', 'ยอดรวม 57.00', '1 ฟรีสบู่ 7.00', 'ยอดสุทธิ 50.00'), 5000)).toEqual([{ name: 'สบู่', amount: 4500 }, { name: 'บะหมี่ ×2', amount: 1200 }]);
   });
   it('a free gift misread as 09.00 is not something bought, and a misspelt สุทธิ still wins', () => {
     const lines = L('1 สบู่ 45.00', '1 ของแถม 09.00ม', 'ยอดรวม 54.00', 'ยอดสูทธิ์ 45.00');
-    expect(itemsOf(lines, 4500)).toEqual([{ name: '1 สบู่', amount: 4500 }]);
+    expect(itemsOf(lines, 4500)).toEqual([{ name: 'สบู่', amount: 4500 }]);
     expect(parseSlip(lines, TODAY).amount).toEqual({ value: 4500, sure: true });
   });
   it('is not fooled by names that contain words like fee, cash or รวม', () => {

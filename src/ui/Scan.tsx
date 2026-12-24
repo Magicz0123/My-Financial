@@ -9,6 +9,7 @@ import { bkkDate } from '../core/time';
 import type { AppState, Category, Satang, Tx, WalletRole } from '../core/types';
 import { usualWalletId } from '../core/wallets';
 import type { Reader, SlipRead } from '../data/ocr';
+import { correctedName, rememberName } from '../data/itemNames';
 import { categoryOfPayee, rememberPayee } from '../data/payees';
 import { newId, saveTx, state } from '../data/store';
 import { AnimalScene } from './AnimalScene';
@@ -165,6 +166,9 @@ function Check({ s, shots, at, walletPick, onWallet, onSettle }: { s: AppState; 
   const week = budgetWeek(s, new Date()), inWeek = okDate && date >= week.weekStart && kind === 'expense';
   const friends = friendsByUsage(s), splits = kind === 'expense' && withFriends && picked.length && amount !== null ? equalSplit(amount, picked) : null;
   const mine = (amount ?? 0) - (splits ?? []).reduce((a, x) => a + x.amount, 0);
+  /** ส่วนของใบเสร็จที่หารกับเพื่อน (จ่ายจากเงินออม/รายได้พิเศษหารไม่ได้) */
+  const sharesOf = (p: Pick<Part, 'amount' | 'friends'>) => (kind === 'expense' && p.friends.length ? equalSplit(p.amount, p.friends) : []);
+  const ownOf = (p: Pick<Part, 'amount' | 'friends'>) => p.amount - sharesOf(p).reduce((a, x) => a + x.amount, 0);
 
   type Entry = Pick<Tx, 'kind' | 'amount' | 'categoryId' | 'toWalletId' | 'splits'>;
   async function commit(entries: Entry[], name: string, spent: Satang) {
@@ -237,7 +241,7 @@ function Check({ s, shots, at, walletPick, onWallet, onSettle }: { s: AppState; 
             <input type="text" maxLength={200} autoComplete="off" placeholder={t('ntEg')} value={note} onInput={(e) => setNote((e.currentTarget as HTMLInputElement).value)} />
           </label>
           {!walletId && <p class="muted small">{t('qaNoWallet')}</p>}
-          {mode === 'one' && kind === 'expense' && (
+          {mode !== 'move' && kind === 'expense' && (
             <section class="panel qa-friends">
               <button type="button" class="btn-quiet" aria-expanded={withFriends} onClick={() => setWithFriends((v) => !v)}>{t(withFriends ? 'snNoFriends' : 'snFriends')}</button>
               {withFriends && friends.length === 0 && <p class="muted small">{t('snAddFriends')}</p>}
@@ -251,12 +255,13 @@ function Check({ s, shots, at, walletPick, onWallet, onSettle }: { s: AppState; 
                   ))}
                 </div>
               )}
-              {splits && <div class="qa-share"><Kv k={t('qaMyShare')}><strong>{formatBaht(mine)}</strong></Kv><p class="muted small">{t('snFriendsPay', picked.length)}</p></div>}
+              {mode === 'parts' && picked.length > 0 && withFriends && <p class="muted small">{t('snPartFriends')}</p>}
+              {mode === 'one' && splits && <div class="qa-share"><Kv k={t('qaMyShare')}><strong>{formatBaht(mine)}</strong></Kv><p class="muted small">{t('snFriendsPay', picked.length)}</p></div>}
             </section>
           )}
-          {mode === 'parts' && <Parts s={s} cats={cats} total={amount} items={read ? itemsOf(read.lines, amount) : []} parts={parts} onParts={setParts} ready={ready && !busy}
+          {mode === 'parts' && <Parts s={s} cats={cats} total={amount} items={read ? itemsOf(read.lines, amount) : []} parts={parts} onParts={setParts} ready={ready && !busy} friends={kind === 'expense' && withFriends ? picked : []} sharing={kind === 'expense'} ownOf={ownOf}
             hint={(c, more) => inWeek && <BudgetHint r={week.rows.find((r) => r.id === (c.parentId ?? c.id))} more={more} />}
-            onSave={() => commit(parts.map((p) => ({ kind, amount: p.amount, categoryId: p.categoryId })), parts.map((p) => nameOf(p.categoryId)).join(', '), amount!)} />}
+            onSave={() => commit(parts.map((p) => { const shares = sharesOf(p); return { kind, amount: p.amount, categoryId: p.categoryId, ...(shares.length ? { splits: shares } : {}) }; }), [...new Set(parts.map((p) => nameOf(p.categoryId)))].join(', '), parts.reduce((a, p) => a + ownOf(p), 0))} />}
           {mode === 'move' && (
             <section class="panel">
               <p>{t('snMoveTo')}</p>
@@ -286,11 +291,11 @@ function Check({ s, shots, at, walletPick, onWallet, onSettle }: { s: AppState; 
   );
 }
 
-interface Part { categoryId: string; amount: Satang; /** ลำดับรายการในใบเสร็จที่รวมไว้ในส่วนนี้ */ items: number[] }
+interface Part { categoryId: string; amount: Satang; /** ลำดับรายการในใบเสร็จที่รวมไว้ในส่วนนี้ */ items: number[]; /** เพื่อนที่หารส่วนนี้ */ friends: string[] }
 
 /** ใบเดียวหลายหมวด: ติ๊กรายการหรือใส่ยอด แล้วแตะหมวด ทำซ้ำจนยอดหมด จึงบันทึกพร้อมกัน */
-function Parts({ s, cats, total, items, parts, onParts, ready, hint, onSave }: {
-  s: AppState; cats: Category[]; total: Satang | null; items: { name: string; amount: Satang }[]; parts: Part[]; onParts: (p: Part[]) => void; ready: boolean;
+function Parts({ s, cats, total, items, parts, onParts, ready, friends, sharing, ownOf, hint, onSave }: {
+  s: AppState; cats: Category[]; total: Satang | null; items: { name: string; amount: Satang }[]; parts: Part[]; onParts: (p: Part[]) => void; ready: boolean; friends: string[]; sharing: boolean; ownOf: (p: Pick<Part, 'amount' | 'friends'>) => Satang;
   hint: (c: Category, more: Satang) => ComponentChildren; onSave: () => void;
 }) {
   const [text, setText] = useState('');
@@ -299,17 +304,20 @@ function Parts({ s, cats, total, items, parts, onParts, ready, hint, onSave }: {
   const part = text.trim() === '' ? left : parseBaht(text), fits = part !== null && part > 0 && part <= left;
   const tick = (i: number) => {
     const next = ticked.includes(i) ? ticked.filter((x) => x !== i) : [...ticked, i];
-    setTicked(next); 
+    setTicked(next);
     // ติ๊กครบทุกรายการที่เหลือ = เอายอดที่เหลือทั้งหมด (ส่วนลดท้ายใบเสร็จหักให้เอง)
     setText(next.length && next.length < items.length - used.size ? bahtText(next.reduce((a, x) => a + items[x].amount, 0)) : '');
   };
   const add = (c: Category) => {
     if (!fits) return;
-    const same = parts.find((p) => p.categoryId === c.id);
-    onParts(same ? parts.map((p) => (p === same ? { ...p, amount: p.amount + part!, items: [...p.items, ...ticked] } : p)) : [...parts, { categoryId: c.id, amount: part!, items: ticked }]);
+    const same = parts.find((p) => p.categoryId === c.id && [...p.friends].sort().join() === [...friends].sort().join());
+    onParts(same ? parts.map((p) => (p === same ? { ...p, amount: p.amount + part!, items: [...p.items, ...ticked] } : p)) : [...parts, { categoryId: c.id, amount: part!, items: ticked, friends }]);
     setText(''); setTicked([]);
   };
   const nameOf = (id: string) => s.categories.find((c) => c.id === id)?.name ?? '';
+  const friendNames = (p: Part) => (sharing && p.friends.length ? t('snPartWith', p.friends.map((id) => s.friends.find((f) => f.id === id)?.name ?? '').join(', ')) : '');
+  const [editing, setEditing] = useState<number | null>(null);
+  const rename = (i: number, value: string) => { const v = value.trim(); if (v && v !== correctedName(items[i].name)) rememberName(items[i].name, v); setEditing(null); };
   if (total === null) return <p class="muted small">{t('snPartsNeedTotal')}</p>;
   return (
     <>
@@ -317,14 +325,18 @@ function Parts({ s, cats, total, items, parts, onParts, ready, hint, onSave }: {
         <p class={`kv ${left < 0 ? 't-over' : ''}`}><strong>{left < 0 ? t('snPartsOver', formatBaht(-left)) : left === 0 ? t('snPartsFull') : t('snPartsLeft', formatBaht(left))}</strong><span class="muted small">{t('snPartsOf', formatBaht(total))}</span></p>
         {parts.length > 0 && (
           <ul class="day-rows">
-            {parts.map((p) => <li key={p.categoryId}><span>{nameOf(p.categoryId)}</span><span class="part-end"><span class="num">{formatBaht(p.amount)}</span><button type="button" class="icon-btn" aria-label={t('snPartsRemove', nameOf(p.categoryId))} onClick={() => onParts(parts.filter((x) => x !== p))}>✕</button></span></li>)}
+            {parts.map((p) => <li key={`${p.categoryId} ${p.friends.join()}`}><span>{nameOf(p.categoryId)}{friendNames(p) && <small class="muted"> {friendNames(p)}</small>}</span><span class="part-end"><span class="num">{formatBaht(p.amount)}</span><button type="button" class="icon-btn" aria-label={t('snPartsRemove', nameOf(p.categoryId))} onClick={() => onParts(parts.filter((x) => x !== p))}>✕</button></span></li>)}
           </ul>
         )}
         {left > 0 && (
           <>
             {items.length > used.size && <p class="muted small">{t('snPartsTick')}</p>}
             <div class="ticks">
-              {items.map((x, i) => !used.has(i) && <label key={i}><input type="checkbox" checked={ticked.includes(i)} onChange={() => tick(i)} /><span>{x.name}</span><span class="num">{formatBaht(x.amount)}</span></label>)}
+              {items.map((x, i) => !used.has(i) && (editing === i
+                ? <div key={i} class="tick-row"><input class="tick-name" type="text" maxLength={60} autoComplete="off" aria-label={t('snItemName')} ref={(el) => { if (el && document.activeElement !== el) el.focus(); }} defaultValue={correctedName(x.name)}
+                    onKeyDown={(e) => { if (e.key === 'Enter') rename(i, e.currentTarget.value); if (e.key === 'Escape') setEditing(null); }} onBlur={(e) => rename(i, e.currentTarget.value)} /></div>
+                : <div key={i} class="tick-row"><label><input type="checkbox" checked={ticked.includes(i)} onChange={() => tick(i)} /><span>{correctedName(x.name)}</span> <span class="num">{formatBaht(x.amount)}</span></label>
+                    <button type="button" class="icon-btn" aria-label={t('snItemFix', correctedName(x.name))} onClick={() => setEditing(i)}>✎</button></div>))}
             </div>
             <label class="field">{t('snPartAmount')}
               <input type="text" inputMode="decimal" autoComplete="off" placeholder={bahtText(left)} value={text} onInput={(e) => { setText((e.currentTarget as HTMLInputElement).value); setTicked([]); }} />
@@ -335,7 +347,7 @@ function Parts({ s, cats, total, items, parts, onParts, ready, hint, onSave }: {
       </section>
       {left > 0 && (
         <div class="qa-cats">
-          {cats.map((c) => <button key={c.id} type="button" class="qa-cat" data-testid="cat" disabled={!ready || !fits} onClick={() => add(c)}><span class="qa-cat-emoji" aria-hidden="true">{c.emoji}</span><span>{categoryLabel(s, c)}{hint(c, fits ? part! : 0)}</span></button>)}
+          {cats.map((c) => <button key={c.id} type="button" class="qa-cat" data-testid="cat" disabled={!ready || !fits} onClick={() => add(c)}><span class="qa-cat-emoji" aria-hidden="true">{c.emoji}</span><span>{categoryLabel(s, c)}{hint(c, fits ? ownOf({ amount: part!, friends }) : 0)}</span></button>)}
         </div>
       )}
       <button type="button" class="btn parts-save" data-testid="parts-save" disabled={!ready || left !== 0 || parts.length === 0} onClick={onSave}>{left === 0 ? t('snPartsSave', parts.length) : t('snPartsNotYet')}</button>

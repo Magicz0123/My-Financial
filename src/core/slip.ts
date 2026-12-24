@@ -1,3 +1,4 @@
+import { tidyItemName } from './itemName';
 import { addDays } from './time';
 import type { AppState, DateStr, Satang, Tx } from './types';
 
@@ -116,7 +117,7 @@ export function itemsOf(raw: SlipLine[], total: Satang | null): ReceiptItem[] {
     if (!last) continue;
     const amount = Number(last[1].replace(/,/g, '')) * 100 + Number(last[2]);
     if (TOTAL_LINE.test(text)) { if (out.length) break; continue; }
-    const name = text.slice(0, prices[0].index).replace(/[^A-Za-zก-๙0-9)%]+$/, '').trim().slice(0, 40);
+    const name = tidyItemName(text.slice(0, prices[0].index).replace(/[^A-Za-zก-๙0-9)%]+$/, '').trim().slice(0, 40));
     if (NOT_TOTAL.test(text) || !amount || (total !== null && amount > total) || (name.match(/[A-Za-zก-๙]/g) ?? []).length < 2) continue;
     out.push({ name, amount });
   }

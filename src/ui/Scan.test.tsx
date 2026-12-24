@@ -24,6 +24,7 @@ const TEXT: Record<string, string[]> = {
   none: ['...'],
   off: ['20/12/69 12:40', 'น้ำดื่ม 12.00', 'สบู่ 45.00', 'ยอดรวม 57.00', 'ส่วนลด 7.00', 'ยอดสุทธิ 50.00'],
   pay: ['20 ธ.ค. 2569 - 12:41', 'รหัสอ้างอิง: 202612201Abcde2fG3HiJkLmN', 'จำนวนเงิน 100.00'],
+  odd: ['20/12/69 12:40', 'กขคงจฉ 45.00', 'สบู่ 20.00', 'ยอดรวม 65.00'],
   shop: ['20/12/69 12:40', 'น้ำดื่ม 14.00', 'ข้าวกล่อง 45.00', 'สบู่ก้อน 41.00', 'รวม 100.00', 'เงินสด 100.00'],
 };
 const file = (n: string) => new File(['x'], `${n}.jpg`, { type: 'image/jpeg' });
@@ -38,6 +39,7 @@ type View = ReturnType<typeof render>;
 const title = (c: View) => c.container.querySelector('h1')!.textContent;
 const text = (c: View) => c.container.querySelector('main')!.textContent!;
 const cats = (c: View) => c.queryAllByTestId('cat') as HTMLButtonElement[];
+const save = (c: View) => c.getByTestId('parts-save') as HTMLButtonElement;
 const tapCat = (c: View, name: string) => fireEvent.click(cats(c).find((b) => b.textContent!.includes(name))!);
 /** เลือกรูปจากหน้าจดรายการ แล้วรอจนอ่านครบ */
 async function scan(...names: string[]): Promise<View> {
@@ -188,12 +190,11 @@ describe('Reading from pictures', () => {
 });
 
 describe('One receipt, several categories', () => {
-  const save = (c: View) => c.getByTestId('parts-save') as HTMLButtonElement;
   it('tick the lines that belong together, tap a category, and the rest goes to the next one', async () => {
     const c = await scan('shop');
     fireEvent.click(c.getByText('แยกหมวด'));
     expect(save(c).disabled).toBe(true);
-    fireEvent.click(c.getByLabelText(/น้ำดื่ม/)); fireEvent.click(c.getByLabelText(/ข้าวกล่อง/));
+    fireEvent.click(c.getByLabelText(/^น้ำดื่ม/)); fireEvent.click(c.getByLabelText(/^ข้าวกล่อง/));
     expect((c.getByLabelText('ยอดของส่วนนี้ (บาท)') as HTMLInputElement).value).toBe('59');
     tapCat(c, 'อาหาร');
     expect(saveTx).not.toHaveBeenCalled();
@@ -211,8 +212,8 @@ describe('One receipt, several categories', () => {
   it('ticking everything that is left takes the rest of the total, so a discount needs no sums', async () => {
     const c = await scan('off');
     fireEvent.click(c.getByText('แยกหมวด'));
-    fireEvent.click(c.getByLabelText(/น้ำดื่ม/)); tapCat(c, 'อาหาร');
-    fireEvent.click(c.getByLabelText(/สบู่/)); tapCat(c, 'เดินทาง');
+    fireEvent.click(c.getByLabelText(/^น้ำดื่ม/)); tapCat(c, 'อาหาร');
+    fireEvent.click(c.getByLabelText(/^สบู่/)); tapCat(c, 'เดินทาง');
     fireEvent.click(save(c));
     await waitFor(() => expect(saveTx.mock.calls.map(([x]) => x.amount)).toEqual([1200, 3800]));
   });
@@ -259,7 +260,39 @@ describe('One receipt, several categories', () => {
   });
 });
 
+describe('Names of the things bought', () => {
+  it('a corrected name is remembered for the next receipt', async () => {
+    const c = await scan('odd');
+    fireEvent.click(c.getByText('แยกหมวด'));
+    fireEvent.click(c.getByLabelText('แก้ชื่อ กขคงจฉ'));
+    const box = c.getByLabelText('ชื่อรายการ');
+    type(box, 'ปลั๊กพ่วง'); fireEvent.keyDown(box, { key: 'Enter' });
+    await waitFor(() => expect(c.getByLabelText(/ปลั๊กพ่วง ฿/)).toBeTruthy());
+    cleanup();
+    const d = await scan('odd');
+    fireEvent.click(d.getByText('แยกหมวด'));
+    expect(text(d)).toContain('ปลั๊กพ่วง');
+    expect(text(d)).not.toContain('กขคงจฉ');
+  });
+});
+
 describe('Friends and savings', () => {
+  it('shares only the parts chosen while a friend is ticked', async () => {
+    const c = await scan('shop');
+    fireEvent.click(c.getByText('แยกหมวด'));
+    fireEvent.click(c.getByText('หารกับเพื่อน'));
+    fireEvent.click(c.getByRole('checkbox', { name: 'แนน' }));
+    type(c.getByLabelText('ยอดของส่วนนี้ (บาท)'), '40'); tapCat(c, 'อาหาร');
+    expect(text(c)).toContain('หารกับ แนน');
+    fireEvent.click(c.getByRole('checkbox', { name: 'แนน' }));
+    tapCat(c, 'เดินทาง');
+    fireEvent.click(save(c));
+    await waitFor(() => expect(saveTx).toHaveBeenCalledTimes(2));
+    const [a, b] = saveTx.mock.calls.map(([x]) => x);
+    expect(a).toMatchObject({ amount: 4000, splits: [{ friendId: 'f1', amount: 2000 }] });
+    expect(b.splits).toBeUndefined();
+    await waitFor(() => expect(text(c)).toContain(`รายจ่าย ฿${(b.amount + 2000) / 100}`));
+  });
   it('splits the slip equally with friends', async () => {
     const c = await scan('c');
     fireEvent.click(c.getByText('หารกับเพื่อน'));
