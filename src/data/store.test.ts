@@ -117,6 +117,54 @@ describe('store', () => {
     expect(p[0].status).toBe('cancelled');
   });
 
+  describe('incomes written straight to the sheet by the iPhone widget (id wg-…)', () => {
+    const settings = () => [{ key: 'savingsWalletId', value: 'w-savings' }, { key: 'extraWalletId', value: 'w-extra' }, { key: 'startDate', value: bkkToday() }, { key: 'weeklyCeiling', value: 100000 }];
+    const bkkToday = () => new Date(Date.now() + 7 * 3600000).toISOString().slice(0, 10);
+    const wg = (o: Partial<Tx> = {}) => income({ id: 'wg-1', date: bkkToday(), ...o });
+    const mine = () => S.state.value!.pending.filter((p) => p.key.endsWith(':wg-1')).sort((a, b) => a.key.localeCompare(b.key));
+
+    it('get their waiting transfers after a pull, once, and the rows reach the server', async () => {
+      server.settings = settings();
+      server.txs = [wg({ incomeKind: 'extra' })];
+      await S.sync();
+      expect(mine()).toMatchObject([
+        { id: 'wg-extra_rest:wg-1', amount: 85000, toWalletId: 'w-extra', fromWalletId: 'w1', status: 'pending' },
+        { id: 'wg-savings15:wg-1', amount: 15000, toWalletId: 'w-savings', fromWalletId: 'w1', status: 'pending' },
+      ]);
+      await S.sync();
+      expect(server.pending.filter((p) => p.key.endsWith(':wg-1'))).toHaveLength(2);
+    });
+
+    it('a transfer already made or refused is not created again', async () => {
+      server.settings = settings();
+      server.txs = [wg()];
+      await S.sync();
+      server.pending = server.pending.map((p) => ({ ...p, status: 'done' }));
+      await S.sync();
+      expect(mine()).toMatchObject([{ key: 'savings15:wg-1', status: 'done' }]);
+    });
+
+    it('undo in the widget cancels what still waits; nothing is made for a row undone before the first pull', async () => {
+      server.settings = settings();
+      server.txs = [wg()];
+      await S.sync();
+      server.txs = [wg({ deleted: true })];
+      await S.sync();
+      expect(mine()).toMatchObject([{ status: 'cancelled' }]);
+      expect(server.pending.find((p) => p.key === 'savings15:wg-1').status).toBe('cancelled');
+      server.txs = [wg({ id: 'wg-2', deleted: true })];
+      await S.sync();
+      expect(S.state.value!.pending.some((p) => p.key.endsWith(':wg-2'))).toBe(false);
+    });
+
+    it('other rows from the sheet are left alone', async () => {
+      server.settings = settings();
+      server.txs = [income({ date: bkkToday() }), wg({ kind: 'expense', incomeKind: undefined })];
+      await S.sync();
+      expect(S.state.value!.pending.filter((p) => p.reason === 'savings15')).toEqual([]);
+    });
+  });
+
   it('done pendings are untouched when income is edited or deleted', async () => {
     await S.saveTx(income());
     const p = S.state.value!.pending.find((x) => x.key === 'savings15:tx1')!;

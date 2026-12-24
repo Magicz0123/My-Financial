@@ -180,6 +180,27 @@ async function runDueTransfers(): Promise<number> {
   return due.length;
 }
 
+/**
+ * รายรับที่ widget บน iPhone เขียนลงชีตเอง (id ขึ้นต้น wg-) ไม่ผ่าน saveTx จึงยังไม่มี "รอโอน": เติมให้หลัง pull
+ * id คงที่ต่อรายการ จึงไม่ซ้ำแม้สองเครื่องสร้างพร้อมกัน; ถ้ากดเลิกทำใน widget ให้ยกเลิกอันที่ยังรอ คืนจำนวนแถวที่เขียน
+ */
+async function settleWidgetIncomes(): Promise<number> {
+  const s = state.value;
+  if (!s) return 0;
+  let n = 0;
+  for (const tx of s.txs) {
+    if (!tx.id.startsWith('wg-') || tx.kind !== 'income') continue;
+    const mine = s.pending.filter((p) => p.key === `savings15:${tx.id}` || p.key === `extra_rest:${tx.id}`);
+    if (tx.deleted) {
+      for (const p of mine) if (p.status === 'pending') { await save('pending', { ...p, status: 'cancelled' as const }); n++; }
+      continue;
+    }
+    if (mine.length || !(tx.amount > 0)) continue;
+    for (const p of pendingForIncome(tx, s.settings, newId)) { await save('pending', { ...p, id: `wg-${p.key}` }); n++; }
+  }
+  return n;
+}
+
 let running: Promise<void> | null = null;
 export function sync(): Promise<void> {
   return (running ??= doSync().finally(() => { running = null; }));
@@ -210,7 +231,7 @@ async function doSync() {
     const { data } = await callApi('pull');
     const queuedStart = await applyPull(data);
     // ยอดเหลือคำนวณจากข้อมูลล่าสุดของเซิร์ฟเวอร์; id คงที่ (lo-<key>) จึงไม่ซ้ำแม้สองเครื่องสร้างพร้อมกัน
-    const created = await runDueTransfers();
+    const created = await settleWidgetIncomes() + await runDueTransfers();
     if (queuedStart || created > 0) await sendOutbox(); // startDate ที่เพิ่งเข้าคิว / ยอดเหลือที่เพิ่งสร้าง
   } catch (e) { fail(e); }
   await refreshOutboxCount();
