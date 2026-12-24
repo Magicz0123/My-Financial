@@ -318,6 +318,20 @@ details[open] > .alert .ic:last-child { transform: rotate(90deg); }
 .ticks input[type=checkbox] { width: 22px; height: 22px; flex: none; margin: 0; accent-color: var(--accent); }
 .part-end { display: flex; align-items: center; }
 .parts-save { margin: 12px 0; }
+.parts-save ~ .btn-quiet { margin-bottom: 8px; }
+.item-rows { list-style: none; margin: 0; padding: 0; }
+.item-rows li { border-top: 1px solid var(--line); }
+.item-row { display: flex; align-items: center; gap: 10px; width: 100%; min-height: var(--tap); padding: 6px 0; font: inherit; color: inherit; text-align: left; background: none; border: 0; cursor: pointer; }
+.item-row > span:first-child { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.item-row small { display: block; font-size: 14px; color: var(--muted); }
+.item-row .ic { width: 16px; color: var(--muted); }
+.panel.ask { border: 2px solid var(--warn); }
+.sheet-back { position: fixed; inset: 0; z-index: 40; display: flex; align-items: flex-end; justify-content: center; background: rgb(0 0 0 / .5); }
+.sheet { display: grid; gap: 12px; width: 100%; max-width: 480px; max-height: 82vh; overflow-y: auto; overscroll-behavior: contain; padding: 14px 16px calc(20px + env(safe-area-inset-bottom)); background: var(--surface); border-radius: 24px 24px 0 0; outline: 0; animation: sheet-up .22s ease-out; }
+.sheet .kv > strong { flex: 1; min-width: 0; overflow-wrap: anywhere; text-align: left; }
+.sheet .field input, .sheet .qa-cat { background: var(--bg); }
+@keyframes sheet-up { from { transform: translateY(24px); opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .sheet { animation: none; } }
 .qa-cat.likely { border: 2px solid var(--accent); }
 
 /* เป้าหมาย */

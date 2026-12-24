@@ -276,6 +276,94 @@ describe('Names of the things bought', () => {
   });
 });
 
+describe('Categories of items are remembered', () => {
+  const know = (...pairs: [string, string][]) => localStorage.setItem('fin.itemCats', JSON.stringify(pairs));
+  const item = (c: View, name: string) => c.getByRole('button', { name: new RegExp(`^${name}`) });
+  const choose = (c: View, name: string) => fireEvent.click(Array.from<HTMLElement>(c.getByRole('dialog').querySelectorAll('button')).find((b) => b.textContent!.includes(name))!);
+  it('splitting by hand once teaches it; the next receipt is grouped and saved with one tap', async () => {
+    const c = await scan('shop');
+    fireEvent.click(c.getByText('แยกหมวด'));
+    fireEvent.click(c.getByLabelText(/^น้ำดื่ม/)); fireEvent.click(c.getByLabelText(/^ข้าวกล่อง/)); tapCat(c, 'อาหาร');
+    fireEvent.click(c.getByLabelText(/^สบู่ก้อน/)); tapCat(c, 'เดินทาง');
+    fireEvent.click(save(c));
+    await waitFor(() => expect(text(c)).toContain('จำหมวดเพิ่มแล้ว 3 อย่าง'));
+    cleanup(); saveTx.mockClear(); state.value = st();
+    const d = await scan('shop');
+    expect(save(d).textContent).toBe('บันทึก 2 หมวด');
+    expect(saveTx).not.toHaveBeenCalled();
+    fireEvent.click(save(d));
+    await waitFor(() => expect(saveTx.mock.calls.map(([x]) => [x.categoryId, x.amount])).toEqual([['food', 5900], ['ride', 4100]]));
+    await waitFor(() => expect(title(d)).toBe('จดเสร็จแล้ว'));
+    expect(text(d)).not.toContain('จำหมวดเพิ่มแล้ว');
+  });
+  it('an unknown item has to be placed first and is remembered after saving, not before', async () => {
+    know(['น้ำดื่ม', 'food'], ['ข้าวกล่อง', 'food']);
+    const c = await scan('shop');
+    expect(text(c)).toContain('ยังไม่รู้หมวด');
+    expect(save(c).disabled).toBe(true);
+    fireEvent.click(item(c, 'สบู่ก้อน')); choose(c, 'เดินทาง');
+    expect(c.queryByRole('dialog')).toBeNull();
+    expect(localStorage.getItem('fin.itemCats')).not.toContain('สบู่ก้อน');
+    fireEvent.click(save(c));
+    await waitFor(() => expect(localStorage.getItem('fin.itemCats')).toContain('สบู่ก้อน'));
+  });
+  it('a known item can be moved, and the latest choice is remembered', async () => {
+    know(['น้ำดื่ม', 'food'], ['ข้าวกล่อง', 'food'], ['สบู่ก้อน', 'food']);
+    const c = await scan('shop');
+    fireEvent.click(item(c, 'น้ำดื่ม')); choose(c, 'เดินทาง');
+    expect(text(c)).toContain('จะจำไว้สำหรับครั้งหน้า');
+    fireEvent.click(save(c));
+    await waitFor(() => expect(saveTx.mock.calls.map(([x]) => [x.categoryId, x.amount])).toEqual([['ride', 1400], ['food', 8600]]));
+    await waitFor(() => expect(JSON.parse(localStorage.getItem('fin.itemCats')!)).toContainEqual(['น้ำดื่ม', 'ride']));
+  });
+  it('a discount is shared, and said so', async () => {
+    know(['น้ำดื่ม', 'food'], ['สบู่', 'ride']);
+    const c = await scan('off');
+    expect(text(c)).toContain('ส่วนลด ฿7');
+    fireEvent.click(save(c));
+    await waitFor(() => expect(saveTx.mock.calls.reduce((a, [x]) => a + x.amount, 0)).toBe(5000));
+  });
+  it('a total larger than the items asks where the rest goes, and does not remember that', async () => {
+    know(['น้ำดื่ม', 'food'], ['ข้าวกล่อง', 'food'], ['สบู่ก้อน', 'food']);
+    const c = await scan('shop');
+    type(c.getByLabelText('ยอดเงิน (บาท)'), '110');
+    fireEvent.click(item(c, 'ส่วนที่อ่านไม่ออก')); choose(c, 'เดินทาง');
+    fireEvent.click(save(c));
+    await waitFor(() => expect(saveTx.mock.calls.map(([x]) => [x.categoryId, x.amount])).toEqual([['food', 10000], ['ride', 1000]]));
+    expect(JSON.parse(localStorage.getItem('fin.itemCats')!)).toHaveLength(3);
+  });
+  it('a category that is gone is not used', async () => {
+    know(['น้ำดื่ม', 'gone']);
+    const c = await scan('shop');
+    expect(c.getByText('รายจ่าย').getAttribute('aria-pressed')).toBe('true');
+  });
+  it('friends share every group; grouping by hand is still there', async () => {
+    know(['น้ำดื่ม', 'food'], ['ข้าวกล่อง', 'food'], ['สบู่ก้อน', 'ride']);
+    const c = await scan('shop');
+    fireEvent.click(c.getByText('หารกับเพื่อน'));
+    fireEvent.click(c.getByRole('checkbox', { name: 'แนน' }));
+    expect(text(c)).toContain('หารทุกหมวดในใบนี้');
+    fireEvent.click(c.getByText('จัดกลุ่มเอง'));
+    expect(c.getByLabelText('ยอดของส่วนนี้ (บาท)')).toBeTruthy();
+    fireEvent.click(c.getByText('ให้แอพจัดให้'));
+    fireEvent.click(save(c));
+    await waitFor(() => expect(saveTx.mock.calls.map(([x]) => x.splits)).toEqual([[{ friendId: 'f1', amount: 2950 }], [{ friendId: 'f1', amount: 2050 }]]));
+  });
+  it('a name can be corrected while placing it, and a remembered item can be forgotten', async () => {
+    know(['สบู่', 'food'], ['ปลั๊กพ่วง', 'ride']);
+    const c = await scan('odd');
+    fireEvent.click(item(c, 'กขคงจฉ'));
+    const box = c.getByLabelText('ชื่อรายการ');
+    type(box, 'ปลั๊กพ่วง'); fireEvent.keyDown(box, { key: 'Enter' });
+    await waitFor(() => expect(save(c).textContent).toBe('บันทึก 2 หมวด')); // ชื่อที่แก้แล้วเคยจำไว้
+    fireEvent.click(c.getByText('ดูสิ่งที่จำไว้'));
+    fireEvent.click(c.getByLabelText('ลืม สบู่'));
+    fireEvent.click(c.getByLabelText('กลับ'));
+    expect(text(c)).toContain('ยังไม่รู้หมวด');
+    expect((c.getByLabelText('ยอดเงิน (บาท)') as HTMLInputElement).value).toBe('65');
+  });
+});
+
 describe('Friends and savings', () => {
   it('shares only the parts chosen while a friend is ticked', async () => {
     const c = await scan('shop');

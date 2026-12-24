@@ -133,7 +133,7 @@ describe('Settings', () => {
     type(getByLabelText('เงินเดือนที่คาดว่าจะได้ (บาท)'), '31000');
     fireEvent.click(getByText('บันทึกงบ'));
     await waitFor(() => expect(state.value!.settings.weeklyCeiling).toBe(150050));
-    expect(state.value!.settings.expectedSalary).toBe(3100000);
+    await waitFor(() => expect(state.value!.settings.expectedSalary).toBe(3100000));
     // กลับมาหน้าหลัก เห็นค่าใหม่และข้อความว่าบันทึกแล้ว
     await view.findByText('บันทึกแล้ว');
     expect(route.value).toBe('#/settings');

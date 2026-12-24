@@ -4,12 +4,14 @@ import { useEffect, useRef, useState } from 'preact/hooks';
 import { budgetWeek } from '../core/catBudget';
 import { formatBaht, parseBaht } from '../core/money';
 import { equalSplit, friendsByUsage } from '../core/friends';
+import { groupItems, type Grouped } from '../core/itemGroups';
 import { duplicateOf, guessWallet, itemsOf, receiptKey, sameAmountCategory, SLIP_TX } from '../core/slip';
 import { bkkDate } from '../core/time';
 import type { AppState, Category, Satang, Tx, WalletRole } from '../core/types';
 import { usualWalletId } from '../core/wallets';
 import type { Reader, SlipRead } from '../data/ocr';
 import { correctedName, rememberName } from '../data/itemNames';
+import { categoryOfItem, forgetItem, rememberedItems, rememberItems } from '../data/itemCats';
 import { categoryOfPayee, rememberPayee } from '../data/payees';
 import { newId, saveTx, state } from '../data/store';
 import { AnimalScene } from './AnimalScene';
@@ -51,7 +53,7 @@ const MB = (n: number) => (n / 1e6).toFixed(1);
 /** ใช้เงินออม/รายได้พิเศษเป็นคนละชนิดกับรายจ่ายปกติ (ไม่กินงบรายสัปดาห์) */
 const SPEND_KIND: Partial<Record<WalletRole, Tx['kind']>> = { normal: 'expense', savings: 'savings_spend', extra: 'extra_spend' };
 
-interface Shot { url: string; read: SlipRead | null; skipped?: boolean; saved?: { txId: string; name: string; amount: Satang; date: string; note: string; spent: Satang } }
+interface Shot { url: string; read: SlipRead | null; skipped?: boolean; saved?: { txId: string; name: string; amount: Satang; date: string; note: string; spent: Satang; /** จำหมวดสินค้าเพิ่มกี่อย่าง */ learned: number } }
 type Phase = 'pick' | 'reading' | 'error' | 'check' | 'done';
 
 export function Scan() {
@@ -104,7 +106,7 @@ export function Scan() {
 
   if (!s) return <main class="page"><p class="muted">{t('loading')}</p></main>;
   if (phase === 'check') return <Check key={`${shots[at].url}${at}`} s={s} shots={shots} at={at} walletPick={walletPick} onWallet={setWalletPick} onSettle={(x) => settle(at, x)} />;
-  if (phase === 'done') return <Done shots={shots} onBack={(i) => { setShots(shots.map((x, k) => (k === i ? { ...x, skipped: false } : x))); setAt(i); setPhase('check'); }} />;
+  if (phase === 'done') return <Done s={s} shots={shots} onBack={(i) => { setShots(shots.map((x, k) => (k === i ? { ...x, skipped: false } : x))); setAt(i); setPhase('check'); }} />;
   return (
     <main class="page">
       <SubHead title={t(phase === 'reading' ? 'snReading' : 'snButton')} back="#/add" backLabel={t('snBack')} />
@@ -143,7 +145,6 @@ function Check({ s, shots, at, walletPick, onWallet, onSettle }: { s: AppState; 
   const [sureAmount, setSureAmount] = useState(!!read?.amount?.sure);
   const [sureDate, setSureDate] = useState(!!read?.date?.sure);
   const [note, setNote] = useState('');
-  const [mode, setMode] = useState<'one' | 'parts' | 'move'>('one');
   const [parts, setParts] = useState<Part[]>([]);
   const [withFriends, setWithFriends] = useState(false);
   const [picked, setPicked] = useState<string[]>([]);
@@ -161,6 +162,16 @@ function Check({ s, shots, at, walletPick, onWallet, onSettle }: { s: AppState; 
   const dup = notSame ? null : duplicateOf(s, { amount, date: okDate ? date : null, ref: key }, ids.current);
 
   const cats = expenseCatsByUse(s), known = (id: string | null) => (id && cats.some((c) => c.id === id) ? id : null);
+  const items = read ? itemsOf(read.lines, amount) : [];
+  /** หมวดที่เลือกในใบนี้ (ชื่อที่อ่านได้ → หมวด) มาก่อนที่จำไว้ จะจำก็ต่อเมื่อบันทึกแล้ว */
+  const [moved, setMoved] = useState<Record<string, string>>({});
+  const remembered = (name: string) => (name ? known(categoryOfItem(correctedName(name))) : null);
+  const canGroup = items.some((x) => remembered(x.name));
+  const [auto, setAuto] = useState(canGroup);
+  const [mode, setMode] = useState<'one' | 'parts' | 'move'>(canGroup ? 'parts' : 'one');
+  const [memory, setMemory] = useState(false);
+  const [, renamed] = useState(0); // ชื่อใหม่อาจเป็นของที่จำหมวดไว้แล้ว: จัดกลุ่มใหม่
+  const grouped = auto && amount ? groupItems(items, amount, (n) => known(moved[n] ?? null) ?? remembered(n)) : null;
   const byPayee = known(categoryOfPayee(read?.payee ?? null)), guess = byPayee ?? (amount === null ? null : known(sameAmountCategory(s, amount, today)));
   const order = guess ? [cats.find((c) => c.id === guess)!, ...cats.filter((c) => c.id !== guess)] : cats;
   const week = budgetWeek(s, new Date()), inWeek = okDate && date >= week.weekStart && kind === 'expense';
@@ -171,7 +182,7 @@ function Check({ s, shots, at, walletPick, onWallet, onSettle }: { s: AppState; 
   const ownOf = (p: Pick<Part, 'amount' | 'friends'>) => p.amount - sharesOf(p).reduce((a, x) => a + x.amount, 0);
 
   type Entry = Pick<Tx, 'kind' | 'amount' | 'categoryId' | 'toWalletId' | 'splits'>;
-  async function commit(entries: Entry[], name: string, spent: Satang) {
+  async function commit(entries: Entry[], name: string, spent: Satang, learn: [string, string][] = []) {
     if (busyRef.current || !ready) return;
     busyRef.current = true; setBusy(true); setError('');
     const memo = note.trim(), createdAt = new Date().toISOString();
@@ -187,12 +198,18 @@ function Check({ s, shots, at, walletPick, onWallet, onSettle }: { s: AppState; 
       setError(t('qaErrSave')); setBusy(false); busyRef.current = false; return;
     }
     if (entries.length === 1 && entries[0].categoryId) rememberPayee(read?.payee ?? null, entries[0].categoryId);
+    const learned = rememberItems(learn.map(([n, id]) => [n && correctedName(n), id]));
     flash(t('snSaved', name, formatBaht(amount!)));
-    onSettle({ saved: { txId: ids.current[0], name, amount: amount!, date, note: memo, spent } });
+    onSettle({ saved: { txId: ids.current[0], name, amount: amount!, date, note: memo, spent, learned } });
   }
   const nameOf = (id: string) => s.categories.find((c) => c.id === id)?.name ?? '';
   const tapCategory = (c: Category) => commit([{ kind, amount: amount!, categoryId: c.id, ...(splits ? { splits } : {}) }], c.name, mine);
+  const saveParts = (list: Pick<Part, 'categoryId' | 'amount' | 'friends'>[], learn: [string, string][]) =>
+    commit(list.map((p) => { const shares = sharesOf(p); return { kind, amount: p.amount, categoryId: p.categoryId, ...(shares.length ? { splits: shares } : {}) }; }), [...new Set(list.map((p) => nameOf(p.categoryId)))].join(', '), list.reduce((a, p) => a + ownOf(p), 0), learn);
+  const sharing = kind === 'expense' && withFriends ? picked : [];
+  const hint = (c: Category, more: Satang) => inWeek && <BudgetHint r={week.rows.find((r) => r.id === (c.parentId ?? c.id))} more={more} />;
 
+  if (memory) return <Memory s={s} onBack={() => setMemory(false)} />;
   return (
     <main class="page">
       <SubHead title={t('snAt', at + 1, shots.length)} back="#/add" backLabel={t('snBack')} />
@@ -255,13 +272,16 @@ function Check({ s, shots, at, walletPick, onWallet, onSettle }: { s: AppState; 
                   ))}
                 </div>
               )}
-              {mode === 'parts' && picked.length > 0 && withFriends && <p class="muted small">{t('snPartFriends')}</p>}
+              {mode === 'parts' && picked.length > 0 && withFriends && <p class="muted small">{t(grouped ? 'snAllFriends' : 'snPartFriends')}</p>}
               {mode === 'one' && splits && <div class="qa-share"><Kv k={t('qaMyShare')}><strong>{formatBaht(mine)}</strong></Kv><p class="muted small">{t('snFriendsPay', picked.length)}</p></div>}
             </section>
           )}
-          {mode === 'parts' && <Parts s={s} cats={cats} total={amount} items={read ? itemsOf(read.lines, amount) : []} parts={parts} onParts={setParts} ready={ready && !busy} friends={kind === 'expense' && withFriends ? picked : []} sharing={kind === 'expense'} ownOf={ownOf}
-            hint={(c, more) => inWeek && <BudgetHint r={week.rows.find((r) => r.id === (c.parentId ?? c.id))} more={more} />}
-            onSave={() => commit(parts.map((p) => { const shares = sharesOf(p); return { kind, amount: p.amount, categoryId: p.categoryId, ...(shares.length ? { splits: shares } : {}) }; }), [...new Set(parts.map((p) => nameOf(p.categoryId)))].join(', '), parts.reduce((a, p) => a + ownOf(p), 0))} />}
+          {mode === 'parts' && grouped && <Groups s={s} cats={cats} g={grouped} willLearn={(n) => !!moved[n] && !!n && moved[n] !== remembered(n)} ready={ready && !busy} hint={(c, more) => hint(c, ownOf({ amount: more, friends: sharing }))}
+            onMove={(n, id) => setMoved((m) => ({ ...m, [n]: id }))} onRenamed={() => renamed((n) => n + 1)} onMemory={() => setMemory(true)}
+            onSave={() => saveParts(grouped.groups.map((x) => ({ ...x, friends: sharing })), grouped.groups.flatMap((x) => x.items.map((y): [string, string] => [y.name, x.categoryId])))} />}
+          {mode === 'parts' && !grouped && <Parts s={s} cats={cats} total={amount} items={items} parts={parts} onParts={setParts} ready={ready && !busy} friends={sharing} sharing={kind === 'expense'} ownOf={ownOf} hint={hint}
+            onSave={() => saveParts(parts, parts.flatMap((p) => p.items.flatMap((k): [string, string][] => (items[k] ? [[items[k].name, p.categoryId]] : []))))} />}
+          {mode === 'parts' && canGroup && amount !== null && <button type="button" class="btn-quiet wide" onClick={() => setAuto((v) => !v)}>{t(auto ? 'snByMyself' : 'snAuto')}</button>}
           {mode === 'move' && (
             <section class="panel">
               <p>{t('snMoveTo')}</p>
@@ -287,6 +307,69 @@ function Check({ s, shots, at, walletPick, onWallet, onSettle }: { s: AppState; 
           <p><button type="button" class="btn-quiet wide" disabled={busy} onClick={() => onSettle({ skipped: true })}>{t('snSkip')}</button></p>
         </>
       )}
+    </main>
+  );
+}
+
+/** รายการที่จัดกลุ่มให้แล้วจากหมวดที่เคยเลือก แตะรายการเพื่อย้ายหมวด กดบันทึกครั้งเดียว */
+function Groups({ s, cats, g, willLearn, ready, hint, onMove, onRenamed, onMemory, onSave }: {
+  s: AppState; cats: Category[]; g: Grouped; willLearn: (name: string) => boolean; ready: boolean; hint: (c: Category, more: Satang) => ComponentChildren;
+  onMove: (name: string, categoryId: string) => void; onRenamed: () => void; onMemory: () => void; onSave: () => void;
+}) {
+  const [open, setOpen] = useState<string | null>(null);
+  const label = (n: string) => (n ? correctedName(n) : t('snRest'));
+  const row = (x: { name: string; amount: Satang }, i: number) => (
+    <li key={i}><button type="button" class="item-row" onClick={() => setOpen(x.name)}>
+      <span>{label(x.name)}{willLearn(x.name) && <small>{t('snWillLearn')}</small>}</span><span class="num">{formatBaht(x.amount)}</span><Icon name="right" />
+    </button></li>
+  );
+  const whole = ready && g.unknown.length === 0 && g.groups.every((x) => x.amount > 0);
+  return (
+    <>
+      {g.unknown.length > 0 && <section class="panel ask"><h2 class="section-title">{t('snUnknown')}</h2><ul class="item-rows">{g.unknown.map(row)}</ul></section>}
+      {g.groups.map((x) => {
+        const c = cats.find((k) => k.id === x.categoryId)!;
+        return <section key={c.id} class="panel"><p class="kv"><strong>{c.emoji} {categoryLabel(s, c)}</strong><strong class="num">{formatBaht(x.amount)}</strong></p>{hint(c, x.amount)}<ul class="item-rows">{x.items.map(row)}</ul></section>;
+      })}
+      {g.off > 0 && <p class="muted small">{t('snOff', formatBaht(g.off))}</p>}
+      <button type="button" class="btn parts-save" data-testid="parts-save" disabled={!whole} onClick={onSave}>{g.unknown.length ? t('snPlaceFirst') : t('snPartsSave', g.groups.length)}</button>
+      <button type="button" class="btn-quiet wide" onClick={onMemory}>{t('snMemoryOpen')}</button>
+      {open !== null && <ItemSheet s={s} cats={cats} name={open} label={label(open)} now={g.groups.find((x) => x.items.some((y) => y.name === open))?.categoryId} onPick={(id) => { onMove(open, id); setOpen(null); }} onRenamed={onRenamed} onClose={() => setOpen(null)} />}
+    </>
+  );
+}
+
+function ItemSheet({ s, cats, name, label, now, onPick, onRenamed, onClose }: { s: AppState; cats: Category[]; name: string; label: string; now?: string; onPick: (id: string) => void; onRenamed: () => void; onClose: () => void }) {
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => { const from = document.activeElement as HTMLElement | null; box.current?.focus(); return () => from?.focus?.(); }, []);
+  const rename = (value: string) => { const v = value.trim(); if (v && v !== correctedName(name)) { rememberName(name, v); onRenamed(); } };
+  return (
+    <div class="sheet-back" onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
+      <div class="sheet" role="dialog" aria-modal="true" aria-label={t('snWhichCat', label)} tabIndex={-1} ref={box} onKeyDown={(e) => { if (e.key === 'Escape') onClose(); }}>
+        <div class="kv"><strong>{t('snWhichCat', label)}</strong><button type="button" class="icon-btn" aria-label={t('qaClose')} onClick={onClose}>✕</button></div>
+        {name && <label class="field">{t('snItemName')}<input type="text" maxLength={60} autoComplete="off" defaultValue={label} onBlur={(e) => rename(e.currentTarget.value)} onKeyDown={(e) => { if (e.key === 'Enter') { rename(e.currentTarget.value); onClose(); } }} /></label>}
+        <div class="qa-cats">
+          {cats.map((c) => <button key={c.id} type="button" class={`qa-cat ${c.id === now ? 'likely' : ''}`} aria-pressed={c.id === now} onClick={() => onPick(c.id)}><span class="qa-cat-emoji" aria-hidden="true">{c.emoji}</span><span>{categoryLabel(s, c)}</span></button>)}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** หมวดของสินค้าที่จำไว้ในเครื่องนี้ ลืมได้ทีละอย่าง */
+function Memory({ s, onBack }: { s: AppState; onBack: () => void }) {
+  const [all, setAll] = useState(rememberedItems);
+  useEffect(() => { document.documentElement.scrollTop = 0; }, []);
+  return (
+    <main class="page">
+      <div class="qa-head sub-head"><button type="button" class="back icon-btn" aria-label={t('snMemoryBack')} onClick={onBack}><Icon name="left" /></button><h1 class="title">{t('snMemory')}</h1></div>
+      <section class="panel">
+        {all.length === 0 && <p>{t('snMemoryNone')}</p>}
+        <ul class="day-rows">
+          {all.map(([n, id]) => { const c = s.categories.find((x) => x.id === id); return <li key={n}><span>{n}<small>{c ? `${c.emoji} ${categoryLabel(s, c)}` : t('snMemoryGone')}</small></span><button type="button" class="icon-btn" aria-label={t('snForget', n)} onClick={() => { forgetItem(n); setAll(rememberedItems()); }}>✕</button></li>; })}
+        </ul>
+        <p class="muted small">{t('snMemoryWhere')}</p>
+      </section>
     </main>
   );
 }
@@ -355,8 +438,10 @@ function Parts({ s, cats, total, items, parts, onParts, ready, friends, sharing,
   );
 }
 
-function Done({ shots, onBack }: { shots: Shot[]; onBack: (i: number) => void }) {
-  const saved = shots.flatMap((x) => (x.saved ? [x.saved] : []));
+function Done({ s, shots, onBack }: { s: AppState; shots: Shot[]; onBack: (i: number) => void }) {
+  const saved = shots.flatMap((x) => (x.saved ? [x.saved] : [])), learned = saved.reduce((a, x) => a + x.learned, 0);
+  const [memory, setMemory] = useState(false);
+  if (memory) return <Memory s={s} onBack={() => setMemory(false)} />;
   return (
     <main class="page">
       <div class="qa-head">
@@ -374,6 +459,7 @@ function Done({ shots, onBack }: { shots: Shot[]; onBack: (i: number) => void })
             </li>
           ))}
         </ul>
+        {learned > 0 && <p class="kv"><span class="small">{t('snLearned', learned)}</span><button type="button" class="btn-quiet" onClick={() => setMemory(true)}>{t('snMemoryOpen')}</button></p>}
         <a class="small cd-full" href="#/tx">{t('snFix')}</a>
       </section>
       <ScanButton />
