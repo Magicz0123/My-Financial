@@ -1,8 +1,9 @@
 import type { ComponentChildren } from 'preact';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { bkkDate, cmpText } from '../core/time';
-import { costMethod, dailyRate, ledger, portfolio, prices, pricesError, refreshPrices, setCostMethod, setManualPrice, stockEvents, usdThbEffective } from '../data/stocks';
-import { realizedAs, type CostMethod } from '../stocks/ledger';
+import { checkedWarnings, costMethod, dailyRate, ledger, markChecked, openWarnings, portfolio, prices, pricesError, refreshPrices, setCostMethod, setManualPrice, stockEvents, uncheckAll, usdThbEffective } from '../data/stocks';
+import { canCheck } from '../stocks/checked';
+import { realizedAs, type CostMethod, type Ledger } from '../stocks/ledger';
 import { isPriceStale } from '../stocks/staleness';
 import { add, isZero, mul, q } from '../stocks/num';
 import type { LotRow, Part, PortfolioRow } from '../stocks/portfolio';
@@ -26,6 +27,25 @@ const HOLD = '#/stocks/hold/';
 const holdHref = (r: PortfolioRow) => `${HOLD}${r.market}/${encodeURIComponent(r.symbol)}`;
 /** สีช่วยอ่านเท่านั้น เครื่องหมาย +/− อยู่ในข้อความเสมอ */
 const tone = (a: Q | undefined) => (!a || isZero(a) ? '' : a.n < 0n ? 'is-down' : 'is-up');
+
+function WarnRows({ list }: { list: Ledger['warnings'] }) {
+  return (
+    <ul class="rows">
+      {list.map((w) => {
+        const e = stockEvents.value.find((x) => x.id === w.eventId);
+        return (
+          <li class="row pf-warn" key={w.eventId + w.code}>
+            <span class="small">
+              {e && <strong>{thaiShort(e.date)}{e.symbol ? ` ${e.symbol}` : ` ${strings.siKinds[e.kind] ?? ''}`}</strong>}<br />
+              {strings.pfWarn[w.code] ?? t('pfWarnOther', w.code)}
+            </span>
+            {e && <a class="btn-quiet" href={`#/stocks/edit/${e.id}`}>{t('pfWarnEdit')}</a>}
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
 
 let figSeq = 0;
 /** ตัวเลขที่แตะแล้วเห็นค่าเต็ม: ปุ่ม aria-expanded/aria-controls ชี้ไปที่ข้อความค่าเต็ม (role=status) */
@@ -358,6 +378,8 @@ const usdLeftNow = (): Q => ledger.value.usdLots.reduce((a, l) => add(a, l.usdLe
 export function Portfolio() {
   const path = route.value;
   const [busy, setBusy] = useState(false);
+  const [marking, setMarking] = useState(false);
+  const [markError, setMarkError] = useState(false);
   const busyRef = useRef(false);
   const [checked, setChecked] = useState('');
   useSubPageScroll(path, HOME);
@@ -400,7 +422,12 @@ export function Portfolio() {
   const rateEst = fx?.estimated && holdsUsd ? fx.date : null; // ใช้เรทปิดรายวันล่าสุดแทนเรทปัจจุบัน
   const missingPrice = [...p.stale, ...(noRate ? ['USD/THB'] : [])];
   const incomplete = tot.incomplete || missingPrice.length > 0 || p.incompleteCost.length > 0;
-  const warns = ledger.value.warnings;
+  const warns = openWarnings.value, done = checkedWarnings.value;
+  const savable = warns.filter(canCheck);
+  const mark = async (fn: () => Promise<void>) => {
+    setMarking(true); setMarkError(false);
+    try { await fn(); } catch { setMarkError(true); } finally { setMarking(false); }
+  };
   const staleHeld = p.rows.filter((r) => { const pp = prices.value[r.symbol]; return !!pp && isPriceStale(pp.at, now); });
 
   return (
@@ -439,22 +466,23 @@ export function Portfolio() {
       {warns.length > 0 && (
         <details data-testid="pf-warnings">
           <summary class="alert"><Icon name="warn" /><span>{t('pfWarnCount', warns.length)}</span><Icon name="right" /></summary>
-          <ul class="rows">
-            {warns.map((w) => {
-              const e = events.find((x) => x.id === w.eventId);
-              return (
-                <li class="row pf-warn" key={w.eventId + w.code}>
-                  <span class="small">
-                    {e && <strong>{thaiShort(e.date)}{e.symbol ? ` ${e.symbol}` : ` ${strings.siKinds[e.kind] ?? ''}`}</strong>}<br />
-                    {strings.pfWarn[w.code] ?? t('pfWarnOther', w.code)}
-                  </span>
-                  {e && <a class="btn-quiet" href={`#/stocks/edit/${e.id}`}>{t('pfWarnEdit')}</a>}
-                </li>
-              );
-            })}
-          </ul>
+          {savable.length > 0 && (
+            <>
+              <button type="button" class="btn" disabled={marking} onClick={() => mark(() => markChecked(savable))}>{t('pfWarnSaveAll', savable.length)}</button>
+              <p class="muted small">{t('pfWarnSaveAllHint')}</p>
+            </>
+          )}
+          <WarnRows list={warns} />
         </details>
       )}
+      {done.length > 0 && (
+        <details data-testid="pf-checked-list">
+          <summary class="muted small pf-done">{t('pfWarnDone', done.length)}</summary>
+          <button type="button" class="btn-quiet" disabled={marking} onClick={() => mark(uncheckAll)}>{t('pfWarnRedo')}</button>
+          <WarnRows list={done} />
+        </details>
+      )}
+      {markError && <p class="error" role="alert">{t('stErr')}</p>}
 
       <nav class="tiles" aria-label={t('pfTitle')}>
         <Tile href="#/stocks/gain" icon="pie" text={t('pfGainTitle')} />

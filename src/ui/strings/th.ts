@@ -807,6 +807,11 @@ export const th = {
   pfIncompleteExcluded: (v: string) => `ต้นทุนที่ยังไม่นับรวม ${v}`,
   pfIncompleteOther: 'มีรายการที่ยังคิดเป็นบาทไม่ได้ (ดูคำเตือนด้านล่าง)',
   pfWarnEdit: 'แก้รายการ',
+  pfWarnSaveAll: (n: number) => `บันทึกทั้งหมด (${n})`,
+  pfWarnSaveAllHint: 'ยืนยันว่าตรวจแล้ว ใช้ตัวเลขเดิมทุกรายการ',
+  pfWarnDone: (n: number) => `ตรวจแล้ว ${n} รายการ`,
+  pfWarnRedo: 'เอากลับมาตรวจใหม่',
+  pfFormWarnHint: 'กดบันทึกเพื่อยืนยันว่าตรวจแล้ว',
   pfWarn: {
     missing_fx: 'ใช้ดอลลาร์มากกว่าที่แลกไว้ — ยังไม่พบรายการแลกเงินที่พอ',
     missing_rate: 'ไม่มีเรทบาทต่อดอลลาร์ ยังคิดเป็นบาทไม่ครบ',

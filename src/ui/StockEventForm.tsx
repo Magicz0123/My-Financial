@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
-import { isDuplicate, saveStockEvent } from '../data/stocks';
+import { isDuplicate, markChecked, openWarnings, saveStockEvent } from '../data/stocks';
+import { canCheck } from '../stocks/checked';
 import { state, stockEvents } from '../data/store';
 import type { StockEvent } from '../stocks/types';
 import { navigate } from './router';
-import { t } from './strings';
-import { ALL_NUM, baseEvent, checkForm, dividendEstimated, prefillDailyRate, StockFields, US_RATE_KINDS, type Form } from './stockForm';
+import { strings, t } from './strings';
+import { ALL_NUM, baseEvent, checkForm, dividendEstimated, HAS_SYMBOL, prefillDailyRate, StockFields, US_RATE_KINDS, type Form } from './stockForm';
 
 const nowIso = () => new Date().toISOString();
 const newId = () => `se-m-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
@@ -53,6 +54,8 @@ export function StockEventForm({ id }: { id?: string }) {
   const core = checkForm(f, { wallets });
   const dup = isDuplicate({ id: eventId, ...core.loose } as Partial<StockEvent>, eventId);
   const dupAcked = !!dup && notDup === dup.id;
+  // คำเตือนที่ผู้ใช้เห็นก่อนกดบันทึก: บันทึกแล้วถือว่าตรวจแล้ว (ปัญหาที่เพิ่งเกิดจากการแก้ยังเตือนต่อ)
+  const seen = orig ? openWarnings.value.filter((w) => w.eventId === orig.id && canCheck(w)) : [];
   const bad = Object.keys(core.errors).length > 0 || core.missing.length > 0;
 
   const build = (): StockEvent | null => {
@@ -61,6 +64,8 @@ export function StockEventForm({ id }: { id?: string }) {
     const base: Record<string, unknown> = { ...(orig ?? {}) };
     for (const k of OWNED) delete base[k];
     if (orig && orig.kind !== core.kind) for (const k of KIND_BOUND) delete base[k];
+    // แถวแลกเงิน/ฝากถอนไม่มีช่องตลาดในฟอร์ม: คงค่าที่จดไว้ในชีต
+    if (orig?.market && orig.kind === core.kind && !HAS_SYMBOL.includes(core.kind)) base.market = orig.market;
     const next: Record<string, unknown> = { ...base, ...baseEvent(core, f, eventId, created), createdAt: created };
     // หุ้น US: rateSource 'slip' เฉพาะเมื่อมีเรท; ล้างเรทแล้ว → ไม่มี rateSource (ใช้เรทรายวัน)
     if (US_RATE_KINDS.includes(core.kind) && next.rate === undefined) delete next.rateSource;
@@ -74,7 +79,9 @@ export function StockEventForm({ id }: { id?: string }) {
     if (busyRef.current) return;
     busyRef.current = true; setBusy(true); setError('');
     try {
+      const mark = ev.deleted ? [] : seen;
       await saveStockEvent(ev);
+      if (mark.length) await markChecked(mark);
       navigate('#/stocks');
     } catch (e) {
       setError(e instanceof Error && /[ก-๙]/.test(e.message) ? e.message : t('pfFormSaveFailed'));
@@ -110,6 +117,7 @@ export function StockEventForm({ id }: { id?: string }) {
         )}
         {dup && dupAcked && <p class="muted small">{t('siNotDupDone')}</p>}
         {error && <p class="error" role="alert">{error}</p>}
+        {seen.length > 0 && <p class="muted small">{seen.map((w) => strings.pfWarn[w.code]).join(' · ')}<br />{t('pfFormWarnHint')}</p>}
         <button type="submit" class="btn" disabled={busy} aria-describedby={core.missing.length > 0 ? 'sf-missing' : undefined}>{t('pfFormSave')}</button>
         {orig && <button type="button" class="btn-quiet" disabled={busy} onClick={remove}>{t('pfFormDelete')}</button>}
       </form>

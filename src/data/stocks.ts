@@ -1,13 +1,14 @@
 import { computed, signal } from '@preact/signals';
 import type { DateStr, Tx } from '../core/types';
 import type { Dec, InboxItem, StockEvent } from '../stocks/types';
-import { computeLedger, marketOf, type CostMethod } from '../stocks/ledger';
+import { addChecked, checkedOf, isChecked } from '../stocks/checked';
+import { computeLedger, marketOf, type CostMethod, type Ledger } from '../stocks/ledger';
 import { bkkDate } from '../core/time';
 import { portfolioSummary } from '../stocks/portfolio';
 import { parseDec, q, qToDecExact, toSatangForBudget } from '../stocks/num';
 import { t } from '../ui/strings';
 import { callApi } from './api';
-import { deleteSlipPreview, save, saveTx, state, stockEvents, stockInbox } from './store';
+import { deleteSlipPreview, save, saveSetting, saveTx, state, stockEvents, stockInbox } from './store';
 
 export { stockEvents, stockInbox };
 
@@ -62,6 +63,20 @@ export function setManualPrice(symbol: string, text: string, now: Date = new Dat
 export const dailyRate = (date: DateStr): Dec | null => dailyRates.value[date] ?? null;
 
 export const ledger = computed(() => computeLedger(stockEvents.value, dailyRate));
+
+/* ---------- คำเตือน: ที่ต้องตรวจ / ที่ตรวจแล้ว (ไม่เปลี่ยนตัวเลขใด ๆ) ---------- */
+const splitWarnings = computed(() => {
+  const c = checkedOf(state.value?.settings.stockChecked);
+  const byId = new Map(stockEvents.value.map((e) => [e.id, e]));
+  const open: Ledger['warnings'] = [], done: Ledger['warnings'] = [];
+  for (const w of ledger.value.warnings) (isChecked(c, w, byId.get(w.eventId)) ? done : open).push(w);
+  return { open, done };
+});
+export const openWarnings = computed(() => splitWarnings.value.open);
+export const checkedWarnings = computed(() => splitWarnings.value.done);
+export const markChecked = (ws: Ledger['warnings']): Promise<void> =>
+  saveSetting('stockChecked', addChecked(checkedOf(state.value?.settings.stockChecked), ws, stockEvents.value));
+export const uncheckAll = (): Promise<void> => saveSetting('stockChecked', {});
 /**
  * เรทที่ใช้คิดมูลค่าดอลลาร์: USDTHB ปัจจุบัน ถ้าไม่มี (ชีตให้ #N/A) ใช้เรทปิดรายวันล่าสุดที่รู้แทน (estimated = ประมาณ)
  * ไม่มีทั้งคู่ → null
