@@ -55,7 +55,8 @@ function setup() {
   var lock = LockService.getScriptLock();
   if (!lock.tryLock(LOCK_WAIT_MS)) throw new Error('busy: try setup() again');
   try {
-    seedMissing_(ss, 'categories', seedCategories_());
+    // only for an empty tab: a user's own set of categories never gets the starter ones added back
+    if (!readTable_(ss, 'categories').length) upsertRows(ss, 'categories', seedCategories_());
     seedMissing_(ss, 'wallets', seedWallets_());
     SpreadsheetApp.flush();
   } finally {
@@ -92,9 +93,9 @@ var TAB_TITLES = {
 };
 // Columns the app/system manages: header shown in brown-grey ("ระบบใช้ อย่าแก้"). Every column of a system tab counts.
 var CAUTION_COLS = {
-  wallets: ['id'], categories: ['id', 'parentId', 'deductionType'],
-  txs: ['id', 'walletId', 'toWalletId', 'categoryId', 'billId', 'refundOf', 'friendId', 'splits', 'createdAt'],
-  friends: ['id'], bills: ['id', 'categoryId', 'walletId', 'paidTxId'], stock_events: ['id', 'walletId', 'createdAt']
+  wallets: ['id'], categories: ['id', 'emoji', 'deductionType'],
+  txs: ['id', 'billId', 'refundOf', 'friendId', 'splits', 'createdAt'],
+  friends: ['id'], bills: ['id', 'paidTxId'], stock_events: ['id', 'walletId', 'createdAt']
 };
 // Technical columns folded into a column group (collapsed once, when the group is first made; "+" shows them again).
 var HIDDEN_COLS = {
@@ -104,22 +105,22 @@ var HIDDEN_COLS = {
 // Rows marked like this are shown faded (conditional format; the cell values are untouched).
 var FADE_COL = { txs: 'deleted', friends: 'deleted', bills: 'deleted', stock_events: 'deleted', wallets: 'archived', categories: 'archived' };
 
-var SATANG_NOTE = 'หน่วยสตางค์: 12345 = 123.45 บาท (4500 = 45 บาท) ใส่เลขจำนวนเต็ม ไม่มีจุด ไม่มีลูกน้ำ';
+var BAHT_NOTE = 'หน่วยบาท: 45 = 45 บาท, 123.45 = 123 บาท 45 สตางค์';
 var DEC_NOTE = 'ข้อความตัวเลขตามสลิป ห้ามแปลงเป็นตัวเลข (เก็บเป็นตัวอักษรเพื่อไม่ให้ทศนิยมเพี้ยน) เว้นว่างได้ถ้าสลิปไม่มี';
 var FIELD_NOTES = {
-  id: 'รหัสประจำแถว ห้ามซ้ำ ห้ามแก้ของเดิม แอพใช้จับคู่แถว (แถวใหม่ตั้งเองได้ เช่น t-20261222-01)',
+  id: 'รหัสประจำแถว ห้ามซ้ำ ห้ามแก้ของเดิม แอพใช้จับคู่แถว แถวใหม่เว้นว่างไว้ ระบบใส่ให้เอง',
   name: 'ชื่อที่แสดงในแอพ แก้ได้',
   date: 'วันที่ รูปแบบ YYYY-MM-DD ปี ค.ศ. เช่น 2026-12-22',
-  amount: 'จำนวนเงิน ' + SATANG_NOTE,
-  fee: 'ค่าธรรมเนียม ' + SATANG_NOTE,
-  openingBalance: 'ยอดเงินตั้งต้นของกระเป๋า ' + SATANG_NOTE,
-  estimate: 'ยอดประมาณของบิล ' + SATANG_NOTE,
+  amount: 'จำนวนเงิน ' + BAHT_NOTE,
+  fee: 'ค่าธรรมเนียม ' + BAHT_NOTE,
+  openingBalance: 'ยอดเงินตั้งต้นของกระเป๋า ' + BAHT_NOTE,
+  estimate: 'ยอดประมาณของบิล ' + BAHT_NOTE,
   archived: 'TRUE = เลิกใช้/ซ่อน (ข้อมูลเก่ายังอยู่) เว้นว่าง หรือ FALSE = ใช้อยู่',
   deleted: 'TRUE = ลบแล้ว (แอพไม่แสดง) วิธีลบที่ปลอดภัยคือใส่ TRUE แทนการลบทั้งแถว เว้นว่าง = ปกติ',
-  walletId: 'รหัสกระเป๋า ต้องตรงกับคอลัมน์ id ในแท็บ wallets',
+  walletId: 'กระเป๋า: พิมพ์ชื่อกระเป๋าตามคอลัมน์ name ในแท็บ wallets หรือใส่ id ก็ได้',
   toWalletId: 'รหัสกระเป๋าปลายทาง (ใช้กับการโอน) ต้องตรงกับ id ในแท็บ wallets',
   fromWalletId: 'รหัสกระเป๋าต้นทาง',
-  categoryId: 'รหัสหมวด ต้องตรงกับ id ในแท็บ categories',
+  categoryId: 'หมวด: พิมพ์ชื่อหมวดย่อยตามแท็บ categories หรือใส่ id ก็ได้',
   billId: 'รหัสบิลที่รายการนี้จ่าย (ระบบใส่ให้)',
   incomeKind: 'ชนิดรายรับ: salary = เงินเดือน, weekly = รายอาทิตย์, extra = รายได้พิเศษ',
   refundOf: 'รหัสรายการเดิมที่ได้เงินคืน (ระบบใส่ให้)',
@@ -128,12 +129,12 @@ var FIELD_NOTES = {
   merchant: 'ชื่อร้าน/ผู้รับเงิน แก้ได้',
   note: 'บันทึกเพิ่มเติม แก้ได้',
   createdAt: 'เวลาที่สร้างแถว (ระบบใส่ให้ เป็นเวลาสากล UTC) ไม่ต้องแก้',
-  type: 'ประเภทกระเป๋า: cash = เงินสด, bank = บัญชีธนาคาร, ewallet = อีวอลเล็ต',
-  role: 'หน้าที่: normal = ใช้จ่ายทั่วไป, savings = เงินออม, extra = รายได้เสริม, investment = ลงทุน',
-  bank: 'ชื่อธนาคาร (ถ้ามี)',
+  type: 'ประเภทกระเป๋า: Cash = เงินสด, Bank = บัญชีธนาคาร, E-Wallet = อีวอลเล็ต',
+  role: 'หน้าที่: Normal = ใช้จ่ายทั่วไป, Savings = เงินออม, Extra_Income = รายได้เสริม, Investment = ลงทุน',
+  bank: 'ชื่อธนาคาร ไม่มีให้ใส่ None',
   accountHints: 'ชื่อ/เลขท้ายบัญชี ใช้ช่วยจับคู่สลิป (ถ้ามี)',
-  parentId: 'ถ้าเป็นหมวดย่อย ใส่ id ของหมวดแม่ เช่น cat-food / หมวดหลักเว้นว่าง',
-  emoji: 'อีโมจิของหมวด',
+  parentId: 'ชื่อหมวดย่อย เช่น Meals (หมวดที่ไม่มีหมวดย่อยเว้นว่าง)',
+  emoji: 'วงกลมสีของหมวด ระบบใส่และเปลี่ยนสีตามช่อง color ให้เอง',
   color: 'สีของหมวด รูปแบบ #RRGGBB',
   deductionType: 'ประเภทลดหย่อนภาษี (ตั้งจากแอพ) เว้นว่างได้',
   remindAfterDays: 'เริ่มเตือนทวงเงินหลังผ่านไปกี่วัน (ตัวเลขจำนวนวัน)',
@@ -144,7 +145,7 @@ var FIELD_NOTES = {
   reason: 'เหตุผล: savings15 = ออม 15% จากรายได้, extra_rest = ส่วนที่เหลือของรายได้พิเศษ, leftover_week = เงินเหลือรายสัปดาห์, leftover_month = เงินเหลือรายเดือน',
   status: 'สถานะ: pending = รอโอน, done = โอนแล้ว, cancelled = ยกเลิก',
   txId: 'รหัสรายการโอนที่สร้างแล้ว (ระบบใส่ให้)',
-  value: 'ค่าของการตั้งค่า (เงินเป็นสตางค์) แก้ในแอพหน้าตั้งค่าจะปลอดภัยกว่า',
+  value: 'ค่าของการตั้งค่า (weeklyCeiling และ expectedSalary เป็นบาท) แก้ในแอพหน้าตั้งค่าจะปลอดภัยกว่า',
   // stocks
   market: 'ตลาด: US = หุ้นอเมริกา, TH = หุ้นไทย',
   symbol: 'สัญลักษณ์หุ้น เช่น NASDAQ:AAPL หรือ PTT',
@@ -177,20 +178,20 @@ var TABLE_NOTES = {
     kind: 'ชนิดรายการ (คำภาษาอังกฤษตามระบบ): expense = ค่าใช้จ่าย, income = รายรับ, transfer = โอนระหว่างกระเป๋า, ' +
       'bill = จ่ายบิล, friend_paid = เพื่อนจ่ายให้, settle_in = เพื่อนคืนเงิน, settle_out = คืนเงินเพื่อน, ' +
       'savings_spend = ใช้เงินออม, extra_spend = ใช้เงินรายได้เสริม, topup = เติมเงิน, refund = เงินคืน, adjust = ปรับยอด',
-    amount: 'จำนวนเงิน เป็นบวกเสมอ (ยกเว้น adjust) ' + SATANG_NOTE
+    amount: 'จำนวนเงิน เป็นบวกเสมอ (ยกเว้น adjust) ' + BAHT_NOTE
   },
-  categories: { kind: 'expense = หมวดรายจ่าย, income = หมวดรายรับ' },
+  categories: { name: 'ชื่อหมวดหลัก เช่น Food (หลายแถวใช้ชื่อเดียวกันได้ = อยู่หมวดหลักเดียวกัน)', kind: 'expense = หมวดรายจ่าย, Income = หมวดรายรับ' },
   stock_events: {
     kind: 'ชนิด: buy = ซื้อ, sell = ขาย, dividend = ปันผล, split = แตกหุ้น, free_share = ได้หุ้นฟรี, ' +
       'fx_buy = แลกบาทเป็น USD, fx_sell = แลก USD เป็นบาท, deposit = ฝากเงินเข้าพอร์ต, withdraw = ถอนเงินจากพอร์ต',
     amount: 'มูลค่าซื้อขายก่อนค่าธรรมเนียม (สกุลเงินของการซื้อขาย) — ' + DEC_NOTE
   },
-  pending: { key: 'รหัสกันซ้ำของรายการรอโอน (ระบบสร้าง)', amount: 'ยอดที่ต้องโอน ' + SATANG_NOTE },
+  pending: { key: 'รหัสกันซ้ำของรายการรอโอน (ระบบสร้าง)', amount: 'ยอดที่ต้องโอน ' + BAHT_NOTE },
   stock_inbox: { status: 'สถานะ: review = รอตรวจ, confirmed = ยืนยันแล้ว, discarded = ทิ้งแล้ว' },
   settings: { key: 'ชื่อการตั้งค่า (ระบบ) ห้ามแก้' },
   overrides: {
     key: 'งบที่ปรับเอง: W:YYYY-MM-DD = สัปดาห์ที่เริ่มวันนั้น, M:YYYY-MM = ทั้งเดือน (ระบบ)',
-    value: 'งบที่ปรับ ' + SATANG_NOTE + ' / ช่องว่าง = ไม่ได้ปรับ'
+    value: 'งบที่ปรับ ' + BAHT_NOTE + ' / ช่องว่าง = ไม่ได้ปรับ'
   }
 };
 var COL_WIDTHS = {
@@ -286,6 +287,7 @@ function formatDataTab_(sheet, table, area) {
       Logger.log('banding skipped on ' + table + ': ' + e); // another banding overlaps: leave the user's one
     }
   }
+  if (table === 'categories') paintDots_(sheet, 2, sheet.getDataRange().getValues().length - 1);
   applyFadeRule_(sheet, table, n, rows);
   groupHiddenCols_(sheet, table, n);
   sheet.setTabColor(system ? THEME.system : area === 'stock' ? THEME.stock : THEME.accent);
@@ -317,14 +319,14 @@ function guideRows_() {
     ['t', 'แถวสีจาง / มีขีดฆ่า', 'รายการที่ลบแล้ว หรือเลิกใช้แล้ว'],
     ['s', '', ''],
     ['h', '3. ตัวเลขเก็บแบบไหน', ''],
-    ['t', 'เงิน (บาท)', 'เก็บเป็นสตางค์ 4500 = 45 บาท, 12345 = 123.45 บาท ใส่เลขจำนวนเต็ม'],
+    ['t', 'เงิน (บาท)', 'ใส่เป็นบาทตามปกติ 45 = 45 บาท, 123.45 = 123 บาท 45 สตางค์'],
     ['t', 'หุ้น', 'เก็บเป็นข้อความตามสลิป เช่น 0.0153334 ห้ามแปลงเป็นตัวเลข'],
     ['t', 'วันที่', 'YYYY-MM-DD ปี ค.ศ. เช่น 2026-12-22'],
     ['s', '', ''],
     ['h', '4. เพิ่มแถวใหม่', ''],
     ['p', 'พิมพ์ต่อท้ายในแถวว่างแถวแรกใต้ข้อมูล (แถวว่างไม่เป็นไร ระบบข้ามให้)', ''],
-    ['p', 'ใส่ id ใหม่ที่ไม่ซ้ำกับแถวไหนเลย เช่น t-20261222-01', ''],
-    ['p', 'ตัวอย่าง txs: id = t-20261222-01 | date = 2026-12-22 | kind = expense | amount = 4500 | walletId = (id กระเป๋า) | categoryId = cat-food | createdAt = 2026-12-22T12:00:00.000Z', ''],
+    ['p', 'ไม่ต้องใส่ id และ createdAt ระบบใส่ให้เองทันทีที่พิมพ์ช่องแรก', ''],
+    ['p', 'ตัวอย่าง txs: date = 2026-12-22 | kind = expense | amount = 45 | walletId = เงินสด | categoryId = Meals', ''],
     ['s', '', ''],
     ['h', '5. ลบแถว', ''],
     ['p', 'อย่าลบทั้งแถว ให้ใส่ TRUE ในคอลัมน์ deleted (กระเป๋า/หมวดใช้คอลัมน์ archived)', ''],

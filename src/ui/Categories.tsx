@@ -1,3 +1,4 @@
+import { CatDot } from './CatDot';
 import { useRef, useState } from 'preact/hooks';
 import type { AppState, Category } from '../core/types';
 import { newId, save, state } from '../data/store';
@@ -7,7 +8,7 @@ import { SubHead, useSubPageScroll } from './SubPage';
 import { t, strings } from './strings';
 
 const DEFAULT_COLOR = '#21754c';
-const DEFAULT_EMOJI = '🏷️';
+const DOT = '●'; // ชีตแสดงเป็นวงกลมสีของหมวด
 const HOME = '#/categories';
 const hrefOf = (id: string) => `${HOME}/${encodeURIComponent(id)}`;
 
@@ -36,7 +37,7 @@ export function Categories() {
 function Tile({ c, color, note }: { c: Category; color: string; note?: string }) {
   return (
     <a class="cat-tile" href={hrefOf(c.id)}>
-      <span class="cat-emoji" style={{ borderColor: color }} aria-hidden="true">{c.emoji}</span>
+      <span class="cat-emoji" style={{ borderColor: color }} aria-hidden="true"><CatDot color={color} /></span>
       <span>{c.name}</span>
       {note && <small>{note}</small>}
     </a>
@@ -88,7 +89,6 @@ function Editor({ s, c, parentId: parent0 }: { s: AppState; c?: Category; parent
   const subs = c ? live.filter((x) => x.parentId === c.id) : [];
   const busyRef = useRef(false);
   const [name, setName] = useState(c?.name ?? '');
-  const [emoji, setEmoji] = useState(c?.emoji ?? '');
   const [color, setColor] = useState(c?.color ?? DEFAULT_COLOR);
   const [parentId, setParentId] = useState(parent0);
   const [kind, setKind] = useState<Category['kind']>(c?.kind ?? 'expense');
@@ -115,7 +115,7 @@ function Editor({ s, c, parentId: parent0 }: { s: AppState; c?: Category; parent
     return run(async () => {
       const row: Category = {
         ...(c ?? { id: newId() }),
-        name: n, emoji: emoji.trim() || DEFAULT_EMOJI,
+        name: n, emoji: DOT,
         kind: parent?.kind ?? kind,
         color: parent ? parent.color : color,
         ...(parent ? { parentId: parent.id } : {}),
@@ -161,14 +161,11 @@ function Editor({ s, c, parentId: parent0 }: { s: AppState; c?: Category; parent
         <label class="field">{t('ctName')}
           <input type="text" autoComplete="off" value={name} onInput={(e) => setName((e.currentTarget as HTMLInputElement).value)} />
         </label>
-        <label class="field">{t('ctEmoji')}
-          <input type="text" autoComplete="off" value={emoji} onInput={(e) => setEmoji((e.currentTarget as HTMLInputElement).value)} />
-        </label>
         {!c && (
           <label class="field">{t('ctParent')}
             <select value={parentId} onChange={(e) => setParentId((e.currentTarget as HTMLSelectElement).value)}>
               <option value="">{t('ctNoParent')}</option>
-              {mains.map((m) => <option key={m.id} value={m.id}>{m.emoji} {m.name}</option>)}
+              {mains.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
             </select>
           </label>
         )}

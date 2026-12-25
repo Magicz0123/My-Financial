@@ -37,7 +37,7 @@ describe('Categories', () => {
     state.value = { ...baseState(), categories: [...baseState().categories, { id: 'i1', name: 'โบนัส', emoji: '💵', color: '#000000', kind: 'income' }, { id: 'lost', name: 'กำพร้า', emoji: '❓', color: '#000000', kind: 'expense', parentId: 'gone' }] };
     const { container } = render(<Categories />);
     const tiles = [...container.querySelectorAll('.cat-tile')].map((a) => [a.getAttribute('href'), a.textContent]);
-    expect(tiles).toEqual([['#/categories/c1', '🍜อาหาร1 หมวดย่อย'], ['#/categories/lost', '❓กำพร้า'], ['#/categories/i1', '💵โบนัส']]);
+    expect(tiles).toEqual([['#/categories/c1', 'อาหาร1 หมวดย่อย'], ['#/categories/lost', 'กำพร้า'], ['#/categories/i1', 'โบนัส']]);
     expect(container.querySelectorAll('input')).toHaveLength(0);
   });
   it('a main category page lists its sub-categories and can add one', () => {
@@ -48,14 +48,13 @@ describe('Categories', () => {
     expect(at('nope').getByText('ไม่พบหมวดนี้')).toBeTruthy();
   });
 
-  it('adds a main category with name, emoji and colour', async () => {
+  it('adds a main category with name and colour', async () => {
     const { getByText, getByLabelText } = at('new');
     type(getByLabelText('ชื่อหมวด'), 'เดินทาง');
-    type(getByLabelText('อีโมจิ'), '🚌');
     fireEvent.input(getByLabelText('สี'), { target: { value: '#c07c2a' } });
     fireEvent.click(getByText('บันทึกหมวด'));
     await waitFor(() => expect(state.value!.categories).toHaveLength(3));
-    expect(state.value!.categories[2]).toMatchObject({ name: 'เดินทาง', emoji: '🚌', color: '#c07c2a', kind: 'expense' });
+    expect(state.value!.categories[2]).toMatchObject({ name: 'เดินทาง', emoji: '●', color: '#c07c2a', kind: 'expense' });
     expect(state.value!.categories[2].parentId).toBeUndefined();
   });
 
@@ -65,7 +64,6 @@ describe('Categories', () => {
     expect((getByLabelText('อยู่ใต้หมวดหลัก') as HTMLSelectElement).value).toBe('c1');
     expect(queryByLabelText('สี')).toBeNull();
     type(getByLabelText('ชื่อหมวด'), 'ข้าว');
-    type(getByLabelText('อีโมจิ'), '🍚');
     fireEvent.click(getByText('บันทึกหมวด'));
     await waitFor(() => expect(state.value!.categories).toHaveLength(3));
     expect(state.value!.categories[2]).toMatchObject({ name: 'ข้าว', parentId: 'c1', color: '#21754c', kind: 'expense' });

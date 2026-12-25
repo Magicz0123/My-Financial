@@ -617,7 +617,6 @@ export const th = {
   ctAdd: 'เพิ่มหมวด',
   ctEditing: 'แก้ไขหมวด',
   ctName: 'ชื่อหมวด',
-  ctEmoji: 'อีโมจิ',
   ctColor: 'สี',
   ctParent: 'อยู่ใต้หมวดหลัก',
   ctNoParent: 'เป็นหมวดหลัก',

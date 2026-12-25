@@ -1,3 +1,4 @@
+import { CatDot } from './CatDot';
 import { signal } from '@preact/signals';
 import type { ComponentChildren } from 'preact';
 import { useEffect, useRef, useState } from 'preact/hooks';
@@ -19,7 +20,7 @@ import { BudgetHint } from './Budget';
 import { flash } from './flash';
 import { txTitle } from './Home';
 import { Icon } from './Icon';
-import { categoryLabel, expenseCatsByUse, initialOf } from './QuickAdd';
+import { CatName, expenseCatsByUse, initialOf } from './QuickAdd';
 import { navigate } from './router';
 import { thaiShort } from './stockFmt';
 import { t } from './strings';
@@ -297,7 +298,7 @@ function Check({ s, shots, at, walletPick, onWallet, onSettle }: { s: AppState; 
               <div class="qa-cats">
                 {(all ? order : order.slice(0, TOP)).map((c) => (
                   <button key={c.id} type="button" class={`qa-cat ${c.id === guess ? 'likely' : ''}`} data-testid="cat" disabled={!ready || busy} onClick={() => tapCategory(c)}>
-                    <span class="qa-cat-emoji" aria-hidden="true">{c.emoji}</span><span>{categoryLabel(s, c)}{inWeek && <BudgetHint r={week.rows.find((r) => r.id === (c.parentId ?? c.id))} more={mine} />}</span>
+                    <span class="qa-cat-emoji" aria-hidden="true"><CatDot color={c.color} /></span><span><CatName s={s} c={c} />{inWeek && <BudgetHint r={week.rows.find((r) => r.id === (c.parentId ?? c.id))} more={mine} />}</span>
                   </button>
                 ))}
               </div>
@@ -329,7 +330,7 @@ function Groups({ s, cats, g, willLearn, ready, hint, onMove, onRenamed, onMemor
       {g.unknown.length > 0 && <section class="panel ask"><h2 class="section-title">{t('snUnknown')}</h2><ul class="item-rows">{g.unknown.map(row)}</ul></section>}
       {g.groups.map((x) => {
         const c = cats.find((k) => k.id === x.categoryId)!;
-        return <section key={c.id} class="panel"><p class="kv"><strong>{c.emoji} {categoryLabel(s, c)}</strong><strong class="num">{formatBaht(x.amount)}</strong></p>{hint(c, x.amount)}<ul class="item-rows">{x.items.map(row)}</ul></section>;
+        return <section key={c.id} class="panel"><p class="kv"><strong><CatDot color={c.color} /> <CatName s={s} c={c} /></strong><strong class="num">{formatBaht(x.amount)}</strong></p>{hint(c, x.amount)}<ul class="item-rows">{x.items.map(row)}</ul></section>;
       })}
       {g.off > 0 && <p class="muted small">{t('snOff', formatBaht(g.off))}</p>}
       <button type="button" class="btn parts-save" data-testid="parts-save" disabled={!whole} onClick={onSave}>{g.unknown.length ? t('snPlaceFirst') : t('snPartsSave', g.groups.length)}</button>
@@ -349,7 +350,7 @@ function ItemSheet({ s, cats, name, label, now, onPick, onRenamed, onClose }: { 
         <div class="kv"><strong>{t('snWhichCat', label)}</strong><button type="button" class="icon-btn" aria-label={t('qaClose')} onClick={onClose}>✕</button></div>
         {name && <label class="field">{t('snItemName')}<input type="text" maxLength={60} autoComplete="off" defaultValue={label} onBlur={(e) => rename(e.currentTarget.value)} onKeyDown={(e) => { if (e.key === 'Enter') { rename(e.currentTarget.value); onClose(); } }} /></label>}
         <div class="qa-cats">
-          {cats.map((c) => <button key={c.id} type="button" class={`qa-cat ${c.id === now ? 'likely' : ''}`} aria-pressed={c.id === now} onClick={() => onPick(c.id)}><span class="qa-cat-emoji" aria-hidden="true">{c.emoji}</span><span>{categoryLabel(s, c)}</span></button>)}
+          {cats.map((c) => <button key={c.id} type="button" class={`qa-cat ${c.id === now ? 'likely' : ''}`} aria-pressed={c.id === now} onClick={() => onPick(c.id)}><span class="qa-cat-emoji" aria-hidden="true"><CatDot color={c.color} /></span><span><CatName s={s} c={c} /></span></button>)}
         </div>
       </div>
     </div>
@@ -366,7 +367,7 @@ function Memory({ s, onBack }: { s: AppState; onBack: () => void }) {
       <section class="panel">
         {all.length === 0 && <p>{t('snMemoryNone')}</p>}
         <ul class="day-rows">
-          {all.map(([n, id]) => { const c = s.categories.find((x) => x.id === id); return <li key={n}><span>{n}<small>{c ? `${c.emoji} ${categoryLabel(s, c)}` : t('snMemoryGone')}</small></span><button type="button" class="icon-btn" aria-label={t('snForget', n)} onClick={() => { forgetItem(n); setAll(rememberedItems()); }}>✕</button></li>; })}
+          {all.map(([n, id]) => { const c = s.categories.find((x) => x.id === id); return <li key={n}><span>{n}<small>{c ? <><CatDot color={c.color} /> <CatName s={s} c={c} /></> : t('snMemoryGone')}</small></span><button type="button" class="icon-btn" aria-label={t('snForget', n)} onClick={() => { forgetItem(n); setAll(rememberedItems()); }}>✕</button></li>; })}
         </ul>
         <p class="muted small">{t('snMemoryWhere')}</p>
       </section>
@@ -430,7 +431,7 @@ function Parts({ s, cats, total, items, parts, onParts, ready, friends, sharing,
       </section>
       {left > 0 && (
         <div class="qa-cats">
-          {cats.map((c) => <button key={c.id} type="button" class="qa-cat" data-testid="cat" disabled={!ready || !fits} onClick={() => add(c)}><span class="qa-cat-emoji" aria-hidden="true">{c.emoji}</span><span>{categoryLabel(s, c)}{hint(c, fits ? ownOf({ amount: part!, friends }) : 0)}</span></button>)}
+          {cats.map((c) => <button key={c.id} type="button" class="qa-cat" data-testid="cat" disabled={!ready || !fits} onClick={() => add(c)}><span class="qa-cat-emoji" aria-hidden="true"><CatDot color={c.color} /></span><span><CatName s={s} c={c} />{hint(c, fits ? ownOf({ amount: part!, friends }) : 0)}</span></button>)}
         </div>
       )}
       <button type="button" class="btn parts-save" data-testid="parts-save" disabled={!ready || left !== 0 || parts.length === 0} onClick={onSave}>{left === 0 ? t('snPartsSave', parts.length) : t('snPartsNotYet')}</button>

@@ -1,3 +1,4 @@
+import { CatDot } from './CatDot';
 import { useRef, useState } from 'preact/hooks';
 import { budgetCats, budgetsOf, budgetTone, budgetWeek, toSplit, type BudgetRow } from '../core/catBudget';
 import { effectOf } from '../core/effects';
@@ -35,7 +36,7 @@ export function BudgetHint({ r, more }: { r: BudgetRow | undefined; more: Satang
 function Bar({ used, cap }: { used: Satang; cap: Satang }) {
   return <span class={`bar ${budgetTone(used, cap)}`} aria-hidden="true"><i style={{ width: `${cap > 0 ? Math.max(0, Math.min(100, (used / cap) * 100)) : 0}%` }} /></span>;
 }
-const Emoji = ({ c }: { c: Category }) => <span class="cat-emoji" style={{ borderColor: c.color }} aria-hidden="true">{c.emoji}</span>;
+const Emoji = ({ c }: { c: Category }) => <span class="cat-emoji" style={{ borderColor: c.color }} aria-hidden="true"><CatDot color={c.color} /></span>;
 
 /** #/budget = งบสัปดาห์นี้; #/budget/cat/<id> = หมวดเดียว; #/budget/split = แบ่งงบ */
 export function Budget() {

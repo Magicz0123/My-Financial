@@ -164,7 +164,7 @@ export function Bills() {
           <label class="field">{t('blCategory')}
             <select value={catId} onChange={(e) => setCatId((e.currentTarget as HTMLSelectElement).value)}>
               <option value="">{t('blNoCategory')}</option>
-              {cats.map((c) => <option key={c.id} value={c.id}>{c.emoji} {c.name}</option>)}
+              {cats.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
             </select>
           </label>
           {msg && <p class="muted small" role="status">{msg}</p>}

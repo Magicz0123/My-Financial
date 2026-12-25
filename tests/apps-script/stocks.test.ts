@@ -51,6 +51,7 @@ function makeSheet(name: string, resolver: () => Resolver, initialRows = 1000) {
             row.forEach((v, j) => (target[c - 1 + j] = v));
           });
         },
+        setFontColors() {},
         setNumberFormat() {},
       };
     },

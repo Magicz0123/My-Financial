@@ -39,7 +39,6 @@ export function SpendChart({ s }: { s: AppState }) {
   const colors = colorsOf(s.categories);
   const special: Record<string, string> = { none: t('smNoCat'), fee: t('smFee'), adjust: t('smAdjust') };
   const nameOf = (k: string) => special[k] ?? s.categories.find((c) => c.id === k)?.name ?? t('smNoCat');
-  const emojiOf = (k: string) => s.categories.find((c) => c.id === k)?.emoji ?? '';
 
   const plus = rows.filter((r) => r.amount > 0); // คืนเงินมากกว่าใช้: ไม่มีก้อนในวง แต่ยังอยู่ในรายการ
   const sum = plus.reduce((a, r) => a + r.amount, 0);
@@ -88,7 +87,7 @@ export function SpendChart({ s }: { s: AppState }) {
               <li key={r.key}>
                 <button type="button" data-testid="spend-row" aria-pressed={sel?.key === r.key} onClick={() => pick(r.key)}>
                   <i style={{ background: r.amount > 0 ? colorOf(r.key) : 'transparent' }} aria-hidden="true" />
-                  <span class="list-main">{emojiOf(r.key) && `${emojiOf(r.key)} `}{nameOf(r.key)}</span>
+                  <span class="list-main">{nameOf(r.key)}</span>
                   <span class="muted small">{r.amount > 0 ? pctText(share(r.amount)) : '–'}</span>
                   <span class="num">{formatBaht(r.amount)}</span>
                 </button>

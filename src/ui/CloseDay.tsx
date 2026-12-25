@@ -1,3 +1,4 @@
+import { CatDot } from './CatDot';
 import { useRef, useState } from 'preact/hooks';
 import { closedOf, closeStreak, lastDays, tomorrowBudget, withDay } from '../core/closeDay';
 import { formatBaht, parseBaht } from '../core/money';
@@ -115,7 +116,7 @@ function Review({ s, today }: { s: AppState; today: string }) {
           <>
             <p class="muted small">{t('cdTapCat', s.wallets.find((x) => x.id === walletId)?.name ?? '')}</p>
             <div class="qa-cats">
-              {(more ? cats : cats.slice(0, TOP)).map((c) => <button key={c.id} type="button" class="qa-cat" disabled={busy} onClick={() => addForgotten(c)}><span class="qa-cat-emoji" aria-hidden="true">{c.emoji}</span><span>{c.name}</span></button>)}
+              {(more ? cats : cats.slice(0, TOP)).map((c) => <button key={c.id} type="button" class="qa-cat" disabled={busy} onClick={() => addForgotten(c)}><span class="qa-cat-emoji" aria-hidden="true"><CatDot color={c.color} /></span><span>{c.name}</span></button>)}
             </div>
             {cats.length > TOP && !more && <button type="button" class="btn-quiet" onClick={() => setMore(true)}>{t('qaMoreCats')}</button>}
           </>

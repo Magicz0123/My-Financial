@@ -63,7 +63,7 @@ describe('Summary spending chart', () => {
     const { container, getByTestId } = render(<Summary />);
     expect(getByTestId('spend-center').textContent).toContain('฿1,000');
     expect(container.querySelectorAll('.donut circle.slice')).toHaveLength(2);
-    expect(legend(container)).toEqual(['🍜 อาหาร75%฿750', '🍜 บ้าน25%฿250']);
+    expect(legend(container)).toEqual(['อาหาร75%฿750', 'บ้าน25%฿250']);
   });
   it('tapping a category shows it in the middle, tapping again goes back to the total', () => {
     state.value = { ...state.value!, categories: [cat('a', 'อาหาร', '#4a7c59'), cat('b', 'บ้าน', '#c98a2e')], txs: [tx('1', 'a', 75000), tx('2', 'b', 25000)] };
@@ -96,13 +96,13 @@ describe('Summary spending chart', () => {
     expect((getByLabelText('เดือนถัดไป') as HTMLButtonElement).disabled).toBe(true);
     fireEvent.click(getByLabelText('เดือนก่อน'));
     expect(getByText('พ.ย. 2569')).toBeTruthy();
-    expect(legend(container)).toEqual(['🍜 อาหาร100%฿50']);
+    expect(legend(container)).toEqual(['อาหาร100%฿50']);
   });
   it('a category with more refunds than spending has no slice but stays in the list', () => {
     state.value = { ...state.value!, categories: [cat('a', 'อาหาร', '#4a7c59'), cat('b', 'บ้าน', '#c98a2e')], txs: [tx('1', 'a', 5000), { ...tx('2', 'b', 1000), kind: 'refund' as const }] };
     const { container, getByTestId } = render(<Summary />);
     expect(container.querySelectorAll('.slice')).toHaveLength(1);
-    expect(legend(container)).toEqual(['🍜 อาหาร100%฿50', '🍜 บ้าน–-฿10']);
+    expect(legend(container)).toEqual(['อาหาร100%฿50', 'บ้าน–-฿10']);
     expect(getByTestId('spend-center').textContent).toContain('฿40');
   });
 });

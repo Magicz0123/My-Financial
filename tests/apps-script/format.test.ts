@@ -263,7 +263,7 @@ describe('formatSheets', () => {
     expect(txs.state.frozen).toBe(1);
     const notes = JSON.parse(txs.fmt['setNotes@1,1,1,17'])[0][0] as string[];
     expect(notes[0]).toContain('แท็บนี้: รายการรับ-จ่ายทั้งหมด');
-    expect(notes[3]).toContain('12345 = 123.45 บาท'); // amount
+    expect(notes[3]).toContain('45 = 45 บาท'); // amount
     const sNotes = JSON.parse(b.ss.getSheetByName('stock_events').fmt['setNotes@1,1,1,30'])[0][0] as string[];
     expect(sNotes[5]).toContain('ห้ามแปลงเป็นตัวเลข'); // shares
     // billId(9), refundOf(11), splits(13), createdAt(16) folded as four separate groups, collapsed once

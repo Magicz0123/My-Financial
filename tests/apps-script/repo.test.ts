@@ -41,6 +41,7 @@ function makeSheet(name: string, initialRows = 1000) {
           });
         },
         setNumberFormat() {},
+        setFontColors() {},
       };
     },
   };
@@ -217,10 +218,11 @@ describe('apps script backend', () => {
     const row: unknown[] = h.map(() => '');
     row[h.indexOf('id')] = 't9';
     row[h.indexOf('date')] = new Date(Date.UTC(2026, 11, 20, 17, 0, 0)); // 2026-12-21 in Bangkok
-    row[h.indexOf('amount')] = '12345';
+    row[h.indexOf('kind')] = 'Expense';
+    row[h.indexOf('amount')] = '1,123.45';
     b.sheets.txs.grid.push(row);
     const t = b.call({ token: FAKE_TOKEN, action: 'pull' }).data.txs[0];
-    expect(t).toEqual({ id: 't9', date: '2026-12-21', amount: 12345 });
+    expect(t).toEqual({ id: 't9', date: '2026-12-21', kind: 'expense', amount: 112345 });
   });
 
   it('setup is idempotent', () => {
@@ -316,7 +318,7 @@ describe('final review fixes (backend)', () => {
     expect(g[1].slice(0, 7)).toEqual(old1);
     expect(g[1][7] ?? '').toBe('');
     const after = b.call({ token: FAKE_TOKEN, action: 'pull' }).data.categories;
-    expect(after.find((c: any) => c.id === 'cat-food')).toEqual({ id: 'cat-food', name: 'อาหาร', emoji: '🍜', color: '#f97316', kind: 'expense' });
+    expect(after.find((c: any) => c.id === 'cat-food')).toEqual({ id: 'cat-food', name: 'อาหาร', emoji: '●', color: '#f97316', kind: 'expense' });
     expect(after.find((c: any) => c.id === 'cat-x').deductionType).toBe('rmf');
   });
 
@@ -346,6 +348,7 @@ describe('final review fixes (backend)', () => {
 describe('blank rows in a data tab', () => {
   const H = ['id', 'name', 'type', 'role', 'bank', 'accountHints', 'openingBalance', 'archived'];
   const W = (id: string, name: string) => [id, name, 'cash', 'normal', '', '', 0, ''];
+  const N = (id: string, name: string) => [id, name, 'Cash', 'Normal', 'None', '', '0', '']; // เขียนโดยแอพ
   const BLANK = () => H.map(() => '');
   const wallet = (id: string, name: string) => ({ id, name, type: 'cash', role: 'normal', openingBalance: 0 });
   const seed = (b: ReturnType<typeof loadBackend>, rows: unknown[][]) => {
@@ -365,7 +368,7 @@ describe('blank rows in a data tab', () => {
     b.run('setup()');
     const g = seed(b, [W('a', 'A'), BLANK(), W('b', 'B'), W('c', 'C')]);
     b.call({ token: FAKE_TOKEN, action: 'upsert', table: 'wallets', rows: [wallet('b', 'B2'), wallet('d', 'D')] });
-    expect(trimmed(g)).toEqual([H, W('a', 'A'), BLANK(), W('b', 'B2'), W('c', 'C'), W('d', 'D')]);
+    expect(trimmed(g)).toEqual([H, W('a', 'A'), BLANK(), N('b', 'B2'), W('c', 'C'), N('d', 'D')]);
     const ids = b.call({ token: FAKE_TOKEN, action: 'pull' }).data.wallets.map((w: any) => w.id);
     expect(ids).toEqual(['a', 'b', 'c', 'd']);
   });
@@ -376,7 +379,7 @@ describe('blank rows in a data tab', () => {
     const g = seed(b, [BLANK(), W('a', 'A'), BLANK(), BLANK(), W('b', 'B'), BLANK(), BLANK()]);
     b.call({ token: FAKE_TOKEN, action: 'upsert', table: 'wallets', rows: [wallet('a', 'A2')] });
     b.call({ token: FAKE_TOKEN, action: 'upsert', table: 'wallets', rows: [wallet('c', 'C'), wallet('b', 'B2')] });
-    expect(trimmed(g)).toEqual([H, BLANK(), W('a', 'A2'), BLANK(), BLANK(), W('b', 'B2'), BLANK(), BLANK(), W('c', 'C')]);
+    expect(trimmed(g)).toEqual([H, BLANK(), N('a', 'A2'), BLANK(), BLANK(), N('b', 'B2'), N('c', 'C')]);
     expect(b.call({ token: FAKE_TOKEN, action: 'pull' }).data.wallets.map((w: any) => `${w.id}:${w.name}`)).toEqual(['a:A2', 'b:B2', 'c:C']);
   });
 
@@ -386,7 +389,7 @@ describe('blank rows in a data tab', () => {
     const note = ['', 'โน้ตของฉัน', '', '', '', '', '', ''];
     const g = seed(b, [W('a', 'A'), note, W('b', 'B')]);
     b.call({ token: FAKE_TOKEN, action: 'upsert', table: 'wallets', rows: [wallet('a', 'A2'), wallet('c', 'C')] });
-    expect(trimmed(g)).toEqual([H, W('a', 'A2'), note, W('b', 'B'), W('c', 'C')]);
+    expect(trimmed(g)).toEqual([H, N('a', 'A2'), note, W('b', 'B'), N('c', 'C')]);
   });
 
   it('pull skips blank rows', () => {
@@ -403,7 +406,7 @@ describe('blank rows in a data tab', () => {
     // pull returns both rows in sheet order; the app stores them by id, so the last one wins
     expect(b.call({ token: FAKE_TOKEN, action: 'pull' }).data.wallets.map((w: any) => w.name)).toEqual(['A-old', 'B', 'A-last']);
     b.call({ token: FAKE_TOKEN, action: 'upsert', table: 'wallets', rows: [wallet('a', 'A-new')] });
-    expect(trimmed(g)).toEqual([H, W('a', 'A-old'), W('b', 'B'), W('a', 'A-new')]);
+    expect(trimmed(g)).toEqual([H, W('a', 'A-old'), W('b', 'B'), N('a', 'A-new')]);
   });
 
   it('stock tab with a blank row keeps text numbers as text and does not duplicate', () => {

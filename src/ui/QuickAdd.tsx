@@ -1,3 +1,4 @@
+import { CatDot } from './CatDot';
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { equalSplit, friendsByUsage } from '../core/friends';
 import { formatBaht, parseBaht } from '../core/money';
@@ -44,10 +45,10 @@ export function expenseCatsByUse(s: AppState): Category[] {
     .map((x) => x.c);
 }
 
-/** หมวดย่อยแสดงชื่อหมวดหลักนำหน้า */
-export function categoryLabel(s: AppState, c: Category): string {
+/** หมวดย่อยแสดงชื่อหมวดหลักนำหน้า: ขึ้นบรรทัดใหม่หลัง › ได้ ชื่อยาวจึงไม่ดันปุ่มล้นจอ */
+export function CatName({ s, c }: { s: AppState; c: Category }) {
   const p = c.parentId ? s.categories.find((x) => x.id === c.parentId) : undefined;
-  return p ? `${p.name}›${c.name}` : c.name;
+  return p ? <>{p.name}›<wbr />{c.name}</> : <>{c.name}</>;
 }
 
 export function QuickAdd() {
@@ -316,7 +317,7 @@ export function QuickAdd() {
               <div class="qa-cats">
                 {shown.map((c) => (
                   <button key={c.id} type="button" class="qa-cat" data-testid="cat" disabled={!!blocker || busy} onClick={() => tapCategory(c.id)}>
-                    <span class="qa-cat-emoji" aria-hidden="true">{c.emoji}</span><span>{categoryLabel(s, c)}<BudgetHint r={budgetFor(c)} more={mine} /></span>
+                    <span class="qa-cat-emoji" aria-hidden="true"><CatDot color={c.color} /></span><span><CatName s={s} c={c} /><BudgetHint r={budgetFor(c)} more={mine} /></span>
                   </button>
                 ))}
               </div>
